@@ -26,7 +26,7 @@
   function fresh() {
     return {
       v: SV,
-      settings: { unit: 'lb', waterUnit: 'oz', showRemaining: true, waterGoalOz: 96, usdaKey: '', cycle: false, cycleShift: 250 },
+      settings: { unit: 'lb', waterUnit: 'oz', showRemaining: true, waterGoalOz: 96, usdaKey: '', cycle: false, cycleShift: 250, meals: C.MEALS.slice(), split: { mode: 'even', pct: {} } },
       profile: { sex: 'male', age: 30, heightIn: 70, startWeightLb: 180, bfPct: '', activity: 'moderate' },
       goal: null,
       plan: null,
@@ -38,6 +38,9 @@
       weights: [],
       dayMeta: {},
       dayType: {},   // 'YYYY-MM-DD': 'T' training | 'R' rest — manual marks; unmarked days follow the training schedule
+      planHist: [],  // [{ from, plan, cycle }] — every target change, so past days keep the targets they had
+      dayTgt: {},    // 'YYYY-MM-DD': targets frozen once a logged day is over
+      mealPlan: {},  // meal name → [{ foodId, grams, lock }] — the Planner's template
       lastBackup: null,
     };
   }
@@ -49,6 +52,13 @@
     m.profile = Object.assign(fresh().profile, j.profile || {});
     m.dayMeta = j.dayMeta || {};
     m.dayType = j.dayType || {};
+    m.settings.meals = C.mealList(m.settings);
+    m.settings.split = Object.assign({ mode: 'even', pct: {} }, m.settings.split || {});
+    m.planHist = Array.isArray(j.planHist) ? j.planHist.filter(h => h && typeof h.from === 'string' && h.plan).sort((a, b) => a.from.localeCompare(b.from)) : [];
+    // before history existed every day showed the current plan; start the history from it
+    if (m.plan && !m.planHist.length) m.planHist = [{ from: '', plan: m.plan, cycle: { on: !!m.settings.cycle, shift: m.settings.cycleShift } }];
+    m.dayTgt = (j.dayTgt && typeof j.dayTgt === 'object') ? j.dayTgt : {};
+    m.mealPlan = (j.mealPlan && typeof j.mealPlan === 'object') ? j.mealPlan : {};
     delete m.tutorialSeen;
     m.foods = Array.isArray(j.foods) ? j.foods : C.seedFoods();
     // New seed foods from later builds appear without touching user edits
@@ -77,7 +87,46 @@
   function reindex() { FOOD = Object.fromEntries(S.foods.map(f => [f.id, f])); }
   reindex();
   const visibleFoods = () => S.foods.filter(f => !f.hidden);
-  const coachOpts = () => ({ dayMeta: S.dayMeta, planKcal: S.plan ? S.plan.kcal : 0 });
+  const coachOpts = () => ({ dayMeta: S.dayMeta, planKcal: S.plan ? S.plan.kcal : 0, planKcalFor: basePlanKcal });
+  const meals = () => S.settings.meals;
+  /** A JS string literal safe inside a double-quoted HTML attribute (meal names are user text) */
+  const js = (s) => esc(JSON.stringify(String(s ?? '')));
+
+  // ---------- targets by date (locked history) ----------
+  const cycleNow = () => ({ on: !!S.settings.cycle, shift: S.settings.cycleShift });
+  function basePlanKcal(dk) { const e = dk < C.dateKey() ? C.planAt(S.planHist, dk) : null; const p = e ? e.plan : S.plan; return p ? +p.kcal || 0 : 0; }
+  /** Targets as computed now: today and later use the current plan; past days use the plan and
+   *  training/rest settings that were in effect on that day. */
+  function computeDayPlan(dk) {
+    const past = dk < C.dateKey(), e = past ? C.planAt(S.planHist, dk) : null;
+    const plan = e ? e.plan : S.plan; if (!plan) return null;
+    const cyc = e && e.cycle ? e.cycle : cycleNow();
+    return C.dayTargets(plan, { on: cyc.on, shift: cyc.shift, trainDays: Shell.trainDaysPerWeek(), kind: cyc.on ? Shell.dayKind(dk) : null });
+  }
+  const slimPlan = (p) => ({ kcal: p.kcal, p: p.p, c: p.c, f: p.f, fiber: p.fiber, dayKind: p.dayKind || null, dayShift: p.dayShift || 0 });
+  /** Targets for a date. A finished day with food logged is frozen, so later plan, schedule or
+   *  training/rest changes never rewrite it. */
+  function dayPlan(dk) {
+    dk = dk || C.dateKey();
+    if (dk < C.dateKey() && S.dayTgt[dk]) return Object.assign({}, S.dayTgt[dk]);
+    return computeDayPlan(dk);
+  }
+  /** Freeze every finished day that has food logged and no frozen targets yet. */
+  function freezePast() {
+    if (!S.plan && !S.planHist.length) return 0;
+    const td = C.dateKey(); let n = 0;
+    for (const dk in S.logs) {
+      if (dk >= td || S.dayTgt[dk] || !(S.logs[dk] || []).length) continue;
+      const p = computeDayPlan(dk); if (p) { S.dayTgt[dk] = slimPlan(p); n++; }
+    }
+    return n;
+  }
+  /** Every target change goes through here: lock the past first, then apply from today on. */
+  function setPlan(plan) {
+    freezePast();
+    S.plan = plan;
+    S.planHist = C.recordPlan(S.planHist, C.dateKey(), plan, cycleNow());
+  }
   const dispL = (inch) => +inch > 0 ? r1(C.fromIn(+inch, S.settings.unit)) : '';
   const OZ_PER_ML = 1 / 29.5735;
   const waterStep = () => S.settings.waterUnit === 'ml' ? 250 * OZ_PER_ML : 8;
@@ -85,6 +134,7 @@
   const ui = {
     tab: 'log',
     date: C.dateKey(),
+    pdate: C.dateKey(), // planner day
     microsOpen: false,
     wiz: null,
     modal: null,
@@ -101,7 +151,10 @@
   const uL = () => S.settings.unit === 'kg' ? 'cm' : 'in';
   const dispW = (lb) => lb == null || lb === '' ? '–' : r1(C.fromLb(lb, S.settings.unit));
   const dstr = (dk) => new Date(C.parseDateKey(dk)).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  const defaultMeal = () => { const hr = new Date().getHours(); return hr < 11 ? 'Breakfast' : hr < 16 ? 'Lunch' : hr < 21 ? 'Dinner' : 'Snacks'; };
+  const defaultMeal = () => C.defaultMealFor(meals(), new Date().getHours());
+  /** Meal names to show for a day: the user's meals, plus any no-longer-listed meal that has entries */
+  const dayMeals = (entries) => { const l = meals().slice(); for (const e of entries || []) if (e.meal && !l.includes(e.meal)) l.push(e.meal); return l; };
+  const mealOpts = (cur) => dayMeals(cur && !meals().includes(cur) ? [{ meal: cur }] : []).map(x => `<option value="${esc(x)}" ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('');
   const dayLabel = (dk) => {
     const td = C.dateKey();
     if (dk === td) return 'Today · ' + dstr(dk);
@@ -396,7 +449,8 @@
     }
     items.forEach((it, i) => {
       const x = L + i * step + (step - bw) / 2, y = Y(it.val), h = Math.max(0, (H - B) - y);
-      const col = target && Math.abs(it.val - target) <= target * 0.08 ? '#6bbf9b' : (target && it.val > target * 1.12 ? '#d9b464' : '#8b74bd');
+      const tg = it.tgt || target; // each day is judged against its own (locked) target
+      const col = tg && Math.abs(it.val - tg) <= tg * 0.08 ? '#6bbf9b' : (tg && it.val > tg * 1.12 ? '#d9b464' : '#8b74bd');
       g += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${col}" opacity="${it.val > 0 ? '.9' : '.2'}"/>`;
       if (i % Math.max(1, Math.ceil(items.length / 5)) === 0 || i === items.length - 1) {
         g += `<text x="${(x + bw / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle">${esc(it.label)}</text>`;
@@ -414,11 +468,11 @@
     const dk = ui.date;
     const entries = S.logs[dk] || [];
     const tot = C.dayTotals(entries, FOOD);
-    const plan = Shell.dayPlan(dk);
+    const plan = dayPlan(dk);
     const remMode = S.settings.showRemaining && !!plan;
-    const checkDue = S.goal && S.plan && (!S.lastCheckIn || Date.now() - S.lastCheckIn >= 7 * 86400000);
+    const checkDue = checkInDue();
 
-    let h = brandBar(`<button class="sm" onclick="M.openScan('${defaultMeal()}')" title="Scan barcode or QR">${ICONS.scan} Scan</button>` + (plan ? `<button class="sm ghost" onclick="M.toggleRem()">${remMode ? 'Remaining' : 'Consumed'}</button>` : ''));
+    let h = brandBar(`<button class="sm" onclick="M.openScan(${js(defaultMeal())})" title="Scan barcode or QR">${ICONS.scan} Scan</button>` + (plan ? `<button class="sm ghost" onclick="M.toggleRem()">${remMode ? 'Remaining' : 'Consumed'}</button>` : ''));
     h += `<div class="row" style="margin-bottom:12px"><button class="ico" onclick="M.shiftDay(-1)">‹</button><div class="sp" style="text-align:center"><b style="font-size:16px">${esc(dayLabel(dk))}</b></div><button class="ico" onclick="M.shiftDay(1)">›</button></div>`;
 
     if (checkDue) {
@@ -476,17 +530,18 @@
         const col = meta.cap ? (val > tgt ? 'var(--warn)' : 'var(--acc)') : (val >= tgt ? 'var(--ok)' : 'var(--acc)');
         h += `<div class="row" style="padding:5px 0"><span class="xs" style="width:76px;color:var(--tx2)">${meta.label}</span><div class="bar sp"><i style="width:${pct}%;background:${col}"></i></div><span class="xs num mut" style="width:94px;text-align:right">${k === 'fe' || k === 'vitd' ? r1(val) : r0(val)} / ${tgt}${meta.unit}</span></div>`;
       });
-      h += `<div class="row" style="margin-top:8px"><button class="sm ghost" onclick="M.addWater(-1)">−${isMl ? '250ml' : '8oz'} water</button><span class="sp"></span><button class="sm ghost" onclick="M.copyYesterday()">Copy yesterday's log</button></div></div>`;
+      h += `<div class="row" style="margin-top:8px"><button class="sm ghost" onclick="M.addWater(-1)">−${isMl ? '250ml' : '8oz'} water</button></div></div>`;
     }
     h += '</div>';
 
-    C.MEALS.forEach(meal => {
+    dayMeals(entries).forEach(meal => {
       const mItems = entries.filter(e => e.meal === meal);
+      if (!mItems.length && !meals().includes(meal)) return;
       const mt = C.dayTotals(mItems, FOOD);
       h += `<div class="card">
         <div class="row" style="margin-bottom:${mItems.length ? '8px' : '0'}">
-          <div class="sp"><b style="font-size:15px">${meal}</b>${mItems.length ? `<div class="xs mut num" style="margin-top:2px">${r0(mt.kcal)} kcal · P ${r0(mt.p)} · C ${r0(mt.c)} · F ${r0(mt.f)}</div>` : ''}</div>
-          <button class="sm" onclick="M.openAdd('${meal}')">+ Add</button>
+          <div class="sp"><b style="font-size:15px">${esc(meal)}</b>${mItems.length ? `<div class="xs mut num" style="margin-top:2px">${r0(mt.kcal)} kcal · P ${r0(mt.p)} · C ${r0(mt.c)} · F ${r0(mt.f)}</div>` : ''}</div>
+          <button class="sm" onclick="M.openAdd(${js(meal)})">+ Add</button>
         </div>`;
       mItems.forEach(e => {
         const n = C.entryNutrients(e, FOOD);
@@ -499,10 +554,9 @@
 
     h += coachDayCard(dk, tot.kcal, entries.length);
 
-    if (!entries.length) {
-      const yEntries = S.logs[C.addDays(dk, -1)] || [];
-      if (yEntries.length) h += `<button class="ghost" style="width:100%" onclick="M.copyYesterday()">Copy yesterday's meals (${yEntries.length} items)</button>`;
-    }
+    const yEntries = S.logs[C.addDays(dk, -1)] || [];
+    if (!entries.length && yEntries.length) h += `<button style="width:100%;margin-bottom:8px" onclick="M.copyYesterday()">Copy yesterday's meals (${yEntries.length} item${yEntries.length === 1 ? '' : 's'})</button>`;
+    if (copySources(dk).length) h += `<button class="ghost" style="width:100%" onclick="M.openCopy()">Copy meals from another day…</button>`;
     return h;
   }
 
@@ -511,7 +565,7 @@
     const meta = S.dayMeta[dk];
     if (!n && !meta) return '';
     const st = C.coachDayStatus(dk, kcal, coachOpts());
-    const minK = r0(Math.max(400, (S.plan ? S.plan.kcal : 0) * 0.5));
+    const minK = r0(Math.max(400, basePlanKcal(dk) * 0.5));
     const txt = {
       open: meta === 'done' ? 'Marked complete — counts once the day ends' : meta === 'skip' ? 'Excluded from coaching' : 'Day in progress — not used until it ends',
       auto: 'Counts toward adaptive expenditure',
@@ -537,7 +591,7 @@
 
   /** Training / rest toggle for a date. Tapping the active side clears the manual mark (back to auto). */
   function dayKindSwitch(dk) {
-    const k = Shell.dayKind(dk), mark = S.dayType[dk];
+    const k = (dayPlan(dk) || {}).dayKind || Shell.dayKind(dk), mark = S.dayType[dk];
     const auto = !mark ? '<span class="xs dim">auto</span>' : `<button class="sm ghost" style="min-height:32px;padding:4px 8px" onclick="M.setDayType('${dk}','')">Reset</button>`;
     return `<div class="row" style="margin-top:12px;gap:6px"><div class="seg sp" style="margin:0"><button class="${k === 'train' ? 'on' : ''}" onclick="M.setDayType('${dk}','T')">Training day</button><button class="${k === 'rest' ? 'on' : ''}" onclick="M.setDayType('${dk}','R')">Rest day</button></div>${auto}</div>`;
   }
@@ -565,11 +619,23 @@
     let h = brandBar() + '<h1>Plan &amp; Coach</h1>';
 
     if (!g || !p) {
-      h += `<div class="card hero"><b style="font-size:17px">No active nutrition plan</b><p class="sm" style="margin-top:6px">Configure your body metrics, goal (cut, maintain, or lean bulk), target timeline, and macro preference. openMACROS will adapt your calories as your weigh-ins and food logs come in.</p><button class="pri" style="width:100%" onclick="M.startWiz()">Create nutrition plan</button></div>`;
+      h += `<div class="card hero"><b style="font-size:17px">No active nutrition plan</b><p class="sm" style="margin-top:6px">Configure your body metrics, goal (cut, maintain, or lean bulk), target timeline, and macro preference. openCOACH will adapt your calories as your weigh-ins and food logs come in.</p><button class="pri" style="width:100%" onclick="M.startWiz()">Create nutrition plan</button><button class="ghost sm" style="width:100%;margin-top:8px" onclick="M.startManual()">I already have targets: enter them manually</button></div>`;
     } else {
-      const modeName = { lose: 'Fat Loss (Cut)', maintain: 'Dynamic Maintenance', gain: 'Muscle Gain (Bulk)' }[g.mode] || g.mode;
+      const modeName = { lose: 'Fat Loss (Cut)', maintain: 'Dynamic Maintenance', gain: 'Muscle Gain (Bulk)', manual: 'Manual targets' }[g.mode] || g.mode;
       const confPct = Math.round(exp.confidence * 100);
-      h += `<div class="card hero">
+      if (g.mode === 'manual') h += `<div class="card hero">
+        <div class="row"><div class="sp"><div class="xs mut" style="text-transform:uppercase;letter-spacing:.08em">Active targets</div><b style="font-size:17px">${modeName}</b></div><span class="chip sel num">${p.kcal} kcal</span></div>
+        <div class="g4" style="margin:12px 0">
+          <div class="kpi"><div class="k-lbl">Protein</div><div class="k-val" style="color:var(--p-col)">${p.p}g</div></div>
+          <div class="kpi"><div class="k-lbl">Carbs</div><div class="k-val" style="color:var(--c-col)">${p.c}g</div></div>
+          <div class="kpi"><div class="k-lbl">Fat</div><div class="k-val" style="color:var(--f-col)">${p.f}g</div></div>
+          <div class="kpi"><div class="k-lbl">Fiber</div><div class="k-val">${p.fiber}g</div></div>
+        </div>
+        <div class="row xs mut num" style="margin-bottom:12px"><span class="sp">Estimated expenditure: <b style="color:var(--tx)">${exp.tdee} kcal/d</b></span><span>Adaptive ${confPct}%</span></div>
+        <div class="xs mut" style="margin:-4px 0 12px">You set these. Weekly check-ins are off; switch to a goal any time to get adaptive updates.</div>
+        <div class="g2"><button class="pri" onclick="M.startManual()">Edit targets</button><button onclick="M.startWiz(true)">Switch to a goal</button></div>
+      </div>`;
+      else h += `<div class="card hero">
         <div class="row"><div class="sp"><div class="xs mut" style="text-transform:uppercase;letter-spacing:.08em">Active goal</div><b style="font-size:17px">${modeName}</b></div><span class="chip sel num">${p.kcal} kcal</span></div>
         <div class="g3" style="margin:12px 0">
           <div class="kpi"><div class="k-lbl">Protein</div><div class="k-val" style="color:var(--p-col)">${p.p}g</div></div>
@@ -579,6 +645,7 @@
         <div class="row xs mut num" style="margin-bottom:4px"><span class="sp">Estimated expenditure: <b style="color:var(--tx)">${exp.tdee} kcal/d</b></span><span>Adaptive ${confPct}%</span></div>
         <div class="row xs mut num" style="margin-bottom:12px"><span class="sp">Target: ${g.targetWeightLb ? dispW(g.targetWeightLb) + ' ' + uW() : 'Hold current'} (${p.rateLbWk >= 0 ? '+' : ''}${dispW(p.rateLbWk)} ${uW()}/wk)</span><span>${p.etaDate ? 'ETA ' + dstr(p.etaDate) : (g.targetDate ? 'By ' + dstr(g.targetDate) : 'Ongoing')}</span></div>
         <div class="g2"><button class="pri" onclick="M.openCheckIn()">Weekly check-in</button><button onclick="M.startWiz(true)">Edit goal</button></div>
+        <button class="ghost sm" style="width:100%;margin-top:8px" onclick="M.startManual()">Enter targets manually</button>
       </div>`;
     }
 
@@ -596,7 +663,58 @@
     return h;
   }
 
+  // ---------- Meal planner ----------
+  /** A meal's planned foods with grams solved for its target (locked amounts kept). */
+  function plannerMeal(meal, tgt) {
+    const all = S.mealPlan[meal] || [], items = all.filter(it => it && FOOD[it.foodId]);
+    if (items.length !== all.length) S.mealPlan[meal] = items;
+    const foods = items.map(it => FOOD[it.foodId]);
+    const sol = items.length ? C.solveGrams(foods, tgt, { fixed: items.map(it => it.lock ? +it.grams || 0 : null) }) : { grams: [], tot: { kcal: 0, p: 0, c: 0, f: 0 } };
+    return { items, foods, grams: sol.grams, tot: sol.tot };
+  }
+  const offBy = (got, want) => { const d = r0(got - want); return Math.abs(d) <= Math.max(3, want * 0.06) ? '' : ` <span style="color:var(--warn)">(${d > 0 ? '+' : ''}${d})</span>`; };
+  function viewPlanner() {
+    const dk = ui.pdate, plan = dayPlan(dk);
+    let h = brandBar() + '<h1>Meal planner</h1>';
+    h += `<div class="row" style="margin-bottom:12px"><button class="ico" onclick="M.pShift(-1)">‹</button><div class="sp" style="text-align:center"><b style="font-size:16px">${esc(dayLabel(dk))}</b></div><button class="ico" onclick="M.pShift(1)">›</button></div>`;
+    if (!plan) return h + `<div class="card hero"><b style="font-size:17px">Set targets to plan meals</b><p class="sm" style="margin-top:6px">The planner splits your daily calories and macros across your meals, then sizes portions of the foods you pick to hit each one.</p><div class="g2"><button class="pri" onclick="M.startWiz()">Set a goal</button><button onclick="M.startManual()">Enter targets</button></div></div>`;
+    const ml = meals(), sp = S.settings.split, custom = sp.mode === 'custom';
+    const mt = C.mealTargets(plan, ml, custom ? sp.pct : {});
+    const rows = ml.map((meal, i) => plannerMeal(meal, mt[i]));
+    const sum = C.sumNutrients(rows.map(r => r.tot));
+    const pctTot = ml.reduce((a, x) => a + Math.max(0, +sp.pct[x] || 0), 0);
+    h += `<div class="card hero">
+      <div class="row"><div class="sp"><div class="xs mut" style="text-transform:uppercase;letter-spacing:.08em">Day target${plan.dayKind ? ` · ${plan.dayKind === 'train' ? 'Training' : 'Rest'} day` : ''}</div><b class="num" style="font-size:20px">${plan.kcal} kcal</b> <span class="xs mut num">P ${plan.p} · C ${plan.c} · F ${plan.f}</span></div></div>
+      <div class="xs mut num" style="margin-top:6px">Planned: <b style="color:var(--tx)">${r0(sum.kcal)} kcal</b>${offBy(sum.kcal, plan.kcal)} · P ${r0(sum.p)}${offBy(sum.p, plan.p)} · C ${r0(sum.c)}${offBy(sum.c, plan.c)} · F ${r0(sum.f)}${offBy(sum.f, plan.f)}</div>
+      <div class="xs mut" style="margin:12px 0 4px">Split across meals</div>
+      <div class="seg" style="margin-bottom:${custom ? '10px' : '0'}"><button class="${custom ? '' : 'on'}" onclick="M.pSplit('even')">Even</button><button class="${custom ? 'on' : ''}" onclick="M.pSplit('custom')">Custom %</button></div>
+      ${custom ? `<div class="g${Math.min(4, ml.length)}">${ml.map(x => `<label class="xs mut">${esc(x)}<input type="number" inputmode="numeric" min="0" max="100" value="${+sp.pct[x] || 0}" onchange="M.pPct(${js(x)},this.value)"></label>`).join('')}</div>
+        <div class="xs ${Math.round(pctTot) === 100 ? 'mut' : ''} num" style="margin-top:6px;${Math.round(pctTot) === 100 ? '' : 'color:var(--warn)'}">Total ${r0(pctTot)}%${Math.round(pctTot) === 100 ? '' : ': shares are scaled to 100%'}</div>` : ''}
+      <div class="g2" style="margin-top:12px"><button onclick="M.pFillAll()">Fill all meals</button><button class="ghost" onclick="M.pClearAll()">Clear plan</button></div>
+    </div>`;
+    ml.forEach((meal, i) => {
+      const t = mt[i], r = rows[i], logged = C.dayTotals((S.logs[dk] || []).filter(e => e.meal === meal), FOOD);
+      h += `<div class="card"><div class="row" style="margin-bottom:${r.items.length ? '6px' : '0'}"><div class="sp"><b style="font-size:15px">${esc(meal)}</b><div class="xs mut num" style="margin-top:2px">Target ${t.kcal} kcal · P ${t.p} · C ${t.c} · F ${t.f}${custom ? ` · ${r0(t.share * 100)}%` : ''}</div></div>
+        ${t.kcal > 0 ? `<button class="sm" onclick="M.pFill(${js(meal)})">${r.items.length ? 'Refill' : 'Fill'}</button>` : ''}</div>`;
+      r.items.forEach((it, idx) => {
+        const f = r.foods[idx], g = r.grams[idx], n = C.foodNutrients(f, g);
+        h += `<div class="row" style="padding:7px 0;border-bottom:1px solid var(--line);gap:6px"><div class="sp" style="cursor:pointer;min-width:0" onclick="M.pSwap(${js(meal)},${idx})"><div class="sm" style="color:var(--tx);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.name)}</div><div class="xs mut num">${r0(n.kcal)} kcal · P ${r0(n.p)} · C ${r0(n.c)} · F ${r0(n.f)}</div></div>
+          <input type="number" inputmode="decimal" style="width:68px;min-height:34px;padding:4px 6px;text-align:center" value="${g}" onfocus="Shell.fzIn(this)" onblur="Shell.fzOut(this)" onchange="M.pGrams(${js(meal)},${idx},this.value)"><span class="xs mut">g</span>
+          <button class="chip ${it.lock ? 'sel' : ''}" title="${it.lock ? 'Amount set by you; tap to let the planner size it' : 'Sized by the planner'}" onclick="M.pLock(${js(meal)},${idx})">${it.lock ? 'set' : 'auto'}</button>
+          <button class="ico ghost bad" onclick="M.pDel(${js(meal)},${idx})">✕</button></div>`;
+      });
+      if (r.items.length) h += `<div class="xs mut num" style="margin-top:8px">Planned ${r0(r.tot.kcal)} kcal${offBy(r.tot.kcal, t.kcal)} · P ${r0(r.tot.p)}${offBy(r.tot.p, t.p)} · C ${r0(r.tot.c)}${offBy(r.tot.c, t.c)} · F ${r0(r.tot.f)}${offBy(r.tot.f, t.f)}</div>`;
+      else if (t.kcal > 0) h += `<div class="xs mut" style="margin-top:6px">Tap <b>Fill</b> for a protein, carb and fat source sized to this meal, or add foods yourself.</div>`;
+      if (logged.kcal > 0) h += `<div class="xs dim num" style="margin-top:4px">Already logged here: ${r0(logged.kcal)} kcal</div>`;
+      h += `<div class="row" style="margin-top:10px;gap:6px"><button class="sm" onclick="M.pAdd(${js(meal)})">+ Food</button><span class="sp"></span>${r.items.length ? `<button class="sm pri" onclick="M.pLog(${js(meal)})">Log to ${esc(dk === C.dateKey() ? 'today' : dstr(dk))}</button>` : ''}</div></div>`;
+    });
+    h += `<div class="xs mut" style="margin:2px 2px 8px">Amounts are solved from your targets each time they change. Type an amount to set it yourself; the rest of the meal adjusts around it.</div>`;
+    return h;
+  }
+
   // ---------- Guided Goal Wizard ----------
+  const sexHTML = (v, on) => `<label class="xs mut">Sex<select onchange="${on}"><option value="male" ${v !== 'female' ? 'selected' : ''}>Male</option><option value="female" ${v === 'female' ? 'selected' : ''}>Female</option></select></label>`;
+  const manNote = (t) => { const sum = r0(t.p * 4 + t.c * 4 + t.f * 9), d = r0(t.kcal - sum); return `Protein + carbs + fat = <b style="color:var(--tx)">${sum} kcal</b>` + (Math.abs(d) > 30 ? ` · <span style="color:var(--warn)">${d > 0 ? '+' : ''}${d} vs. your calories</span>` : ''); };
   const rateLabel = (w) => `${w.ratePctWk}% BW/wk (${r1(C.fromLb(w.startWeightLb * w.ratePctWk / 100, S.settings.unit))} ${uW()}/wk)`;
   const wizPlan = () => C.wizardPlan(ui.wiz, S.weights, S.logs, FOOD, Object.assign({ logWeight: ui.wiz.logWeight }, coachOpts()));
   function viewWiz() {
@@ -607,7 +725,26 @@
       return head('What is your goal?', 'Step 1 of 3', 'cancel')
         + `<div class="card tap ${w.mode === 'lose' ? 'hero' : ''}" onclick="M.wizSet('mode','lose','body')"><div class="row"><div class="sp"><b>Fat Loss (Cut)</b><div class="sm mut" style="margin-top:3px">Controlled calorie deficit with high protein to preserve lean mass.</div></div><span class="chev">›</span></div></div>`
         + `<div class="card tap ${w.mode === 'maintain' ? 'hero' : ''}" onclick="M.wizSet('mode','maintain','body')"><div class="row"><div class="sp"><b>Dynamic Maintenance</b><div class="sm mut" style="margin-top:3px">Hold your target weight while expenditure adapts automatically.</div></div><span class="chev">›</span></div></div>`
-        + `<div class="card tap ${w.mode === 'gain' ? 'hero' : ''}" onclick="M.wizSet('mode','gain','body')"><div class="row"><div class="sp"><b>Muscle Gain (Lean Bulk)</b><div class="sm mut" style="margin-top:3px">Modest surplus calibrated to limit excess fat gain.</div></div><span class="chev">›</span></div></div>`;
+        + `<div class="card tap ${w.mode === 'gain' ? 'hero' : ''}" onclick="M.wizSet('mode','gain','body')"><div class="row"><div class="sp"><b>Muscle Gain (Lean Bulk)</b><div class="sm mut" style="margin-top:3px">Modest surplus calibrated to limit excess fat gain.</div></div><span class="chev">›</span></div></div>`
+        + `<div class="card tap ${w.mode === 'manual' ? 'hero' : ''}" onclick="M.wizSet('mode','manual','manual')"><div class="row"><div class="sp"><b>Manual targets</b><div class="sm mut" style="margin-top:3px">Enter your own calories and macros, e.g. from a coach. No automatic adjustments.</div></div><span class="chev">›</span></div></div>`;
+    }
+
+    if (w.step === 'manual') {
+      const t = w.man;
+      return head('Your targets', 'Daily', w.direct ? 'cancel' : 'mode')
+        + (w.first ? `<div class="card">${sexHTML(w.sex, "M.wizF('sex',this.value)")}</div>` : '')
+        + `<div class="card">
+          <label class="xs mut">Calories (kcal)<input id="mt_k" type="number" inputmode="numeric" value="${t.kcal}" oninput="M.manF('kcal',this.value)"></label>
+          <div class="g3" style="margin-top:10px">
+            <label class="xs mut">Protein (g)<input id="mt_p" type="number" inputmode="numeric" value="${t.p}" oninput="M.manF('p',this.value)"></label>
+            <label class="xs mut">Carbs (g)<input id="mt_c" type="number" inputmode="numeric" value="${t.c}" oninput="M.manF('c',this.value)"></label>
+            <label class="xs mut">Fat (g)<input id="mt_f" type="number" inputmode="numeric" value="${t.f}" oninput="M.manF('f',this.value)"></label>
+          </div>
+          <label class="xs mut" style="display:block;margin-top:10px">Fiber (g)<input type="number" inputmode="numeric" value="${t.fiber}" oninput="M.manF('fiber',this.value)"></label>
+          <div id="mt_note" class="xs mut num" style="margin-top:10px">${manNote(t)}</div>
+        </div>
+        <div class="xs mut" style="margin:0 2px 12px">Typing calories fills in carbs; changing a macro updates calories. Training / rest-day splits and the Planner use these targets too.</div>
+        <button class="pri" style="width:100%" onclick="M.saveManual()">Save targets</button>`;
     }
 
     if (w.step === 'body') {
@@ -617,8 +754,9 @@
       return head('Body stats & timeline', 'Step 2 of 3', 'mode')
         + `<div class="card">
           <div class="g2" style="margin-bottom:10px">
-            <label class="xs mut">Sex<select onchange="M.wizF('sex',this.value)"><option value="male" ${w.sex === 'male' ? 'selected' : ''}>Male</option><option value="female" ${w.sex === 'female' ? 'selected' : ''}>Female</option></select></label>
+            ${w.first ? sexHTML(w.sex, "M.wizF('sex',this.value)") : ''}
             <label class="xs mut">Age<input type="number" inputmode="numeric" value="${w.age}" oninput="M.wizF('age',+this.value)"></label>
+            ${w.first ? '' : `<div class="xs dim" style="align-self:end;padding-bottom:12px">Sex: ${w.sex === 'female' ? 'Female' : 'Male'} · change in More</div>`}
           </div>
           <div class="g3" style="margin-bottom:10px">
             <label class="xs mut">Height (${uL()})<input type="number" step="any" value="${dispH}" oninput="M.wizHeight(this.value)"></label>
@@ -700,7 +838,7 @@
     for (let i = 13; i >= 0; i--) {
       const dk = C.addDays(C.dateKey(), -i);
       const t = C.dayTotals(S.logs[dk], FOOD);
-      bars.push({ label: dstr(dk).replace(' ', '\u00a0'), val: r0(t.kcal) });
+      bars.push({ label: dstr(dk).replace(' ', '\u00a0'), val: r0(t.kcal), tgt: (dayPlan(dk) || {}).kcal || 0 });
     }
     h += `<h2>14-day intake vs. target</h2><div class="card">` + barChart(bars, S.plan ? S.plan.kcal : 0) + '</div>';
 
@@ -724,6 +862,23 @@
       </div>
       <label class="xs mut" style="display:block;margin-top:10px">Daily water goal (${S.settings.waterUnit})<input type="number" inputmode="numeric" value="${S.settings.waterUnit === 'ml' ? Math.round(S.settings.waterGoalOz * 29.5735) : S.settings.waterGoalOz}" onchange="M.setWaterGoal(this.value)"></label>`;
   }
+  /** More → Nutrition: profile sex (asked once at setup) and the meals row */
+  function nutritionSettingsHTML() {
+    const ml = meals();
+    return `<div class="card">${sexHTML(S.profile.sex, 'M.setSex(this.value)')}<div class="xs dim" style="margin-top:6px">Used for calorie floors, micronutrient targets and the body-fat estimate.</div>
+      <div class="li" style="margin-top:8px;border-top:1px solid var(--line)" onclick="Shell.more('meals')"><div class="sp"><b class="sm">Meals</b><div class="xs mut">${ml.length} a day · ${esc(ml.join(', '))}</div></div><span class="chev">›</span></div></div>`;
+  }
+  function mealSettingsHTML() {
+    const ml = meals();
+    let h = `<div class="card"><div class="row"><b class="sp">Meals per day</b><button class="ico" ${ml.length <= 1 ? 'disabled' : ''} onclick="M.mealCount(-1)">−</button><b class="num" style="width:28px;text-align:center">${ml.length}</b><button class="ico" ${ml.length >= C.MAX_MEALS ? 'disabled' : ''} onclick="M.mealCount(1)">+</button></div></div>`;
+    h += `<div class="card" style="padding:6px 15px">` + ml.map((x, i) => `<div class="row" style="padding:7px 0;border-bottom:${i < ml.length - 1 ? '1px solid var(--line)' : '0'}">
+        <input value="${esc(x)}" maxlength="24" onchange="M.mealName(${i},this.value)" onkeydown="if(event.key==='Enter')this.blur()">
+        <button class="ico ghost" ${i === 0 ? 'disabled' : ''} onclick="M.mealMove(${i},-1)" title="Move up">↑</button>
+        <button class="ico ghost bad" ${ml.length <= 1 ? 'disabled' : ''} onclick="M.mealDel(${i})" title="Remove">✕</button></div>`).join('') + '</div>';
+    h += `<div class="xs mut" style="margin:0 2px 12px">Renaming a meal renames it everywhere, past days included. Removing one keeps anything already logged to it: those entries still show on their days.</div>`;
+    h += `<button class="ghost" style="width:100%" onclick="M.mealsReset()">Reset to Breakfast, Lunch, Dinner, Snacks</button>`;
+    return h;
+  }
   function foodDbHTML() {
     return `<div class="card">
       <div class="row" style="margin-bottom:8px"><b class="sm sp">Open Food Facts</b><span class="chip ok-chip">No key needed</span></div>
@@ -732,16 +887,16 @@
       <div class="xs mut" style="margin-top:8px">Get a free key at <a href="https://fdc.nal.usda.gov/api-key-signup" target="_blank" rel="noopener" onclick="if(window.Native){Native.open(this.href);return false}">fdc.nal.usda.gov/api-key-signup</a>. Any online food you log or scan is cached locally for offline use.</div>
     </div>`;
   }
-  function libraryHTML() {
+  function libraryHTML(full) {
     return `<div class="card">
       <div class="row" style="margin-bottom:10px"><input placeholder="Filter foods…" value="${esc(ui.foodQ)}" oninput="mui_foodQ(this.value)"><button class="sm pri" onclick="M.openFoodEdit(null)">+ Food</button></div>
       <div class="chips" style="margin-bottom:10px">${['', ...C.CATS].map(c => `<button class="chip ${ui.foodCat === c ? 'sel' : ''}" onclick="mui_foodCat('${c}')">${c || 'All'}</button>`).join('')}</div>
-      <div id="lib_list" style="max-height:320px;overflow:auto">${libListHTML()}</div>
+      <div id="lib_list" ${full ? '' : 'style="max-height:320px;overflow:auto"'}>${libListHTML(full)}</div>
     </div>`;
   }
   /** Today-tab card: intake vs. targets, or goal setup */
   function todayCard() {
-    const dk = C.dateKey(), tot = C.dayTotals(S.logs[dk] || [], FOOD), plan = Shell.dayPlan(dk);
+    const dk = C.dateKey(), tot = C.dayTotals(S.logs[dk] || [], FOOD), plan = dayPlan(dk);
     if (!plan) return `<div class="card"><div class="row"><div class="sp"><div class="xs mut" style="text-transform:uppercase;letter-spacing:.08em">Nutrition</div><b>Set your nutrition goal</b><div class="xs mut num" style="margin-top:3px">${r0(tot.kcal)} kcal logged today</div></div><button class="pri sm" onclick="M.startWiz();Shell.go('food')">Set goal</button></div></div>`;
     const pct = C.clamp((tot.kcal / Math.max(1, plan.kcal)) * 100, 0, 100), over = tot.kcal > plan.kcal * 1.04;
     return `<div class="card"><div class="row" style="align-items:flex-end"><div class="sp"><div class="xs mut" style="text-transform:uppercase;letter-spacing:.08em">Nutrition today</div>
@@ -750,13 +905,13 @@
       <div class="prog" style="margin:10px 0 12px"><i style="width:${pct}%;${over ? 'background:var(--warn)' : ''}"></i></div>
       <div class="g3">${macroBox('Protein', tot.p, plan.p, 'var(--p-col)', false)}${macroBox('Carbs', tot.c, plan.c, 'var(--c-col)', false)}${macroBox('Fat', tot.f, plan.f, 'var(--f-col)', false)}</div>${plan.dayKind ? dayKindSwitch(dk) : ''}</div>`;
   }
-  const checkInDue = () => !!(S.goal && S.plan && (!S.lastCheckIn || Date.now() - S.lastCheckIn >= 7 * 86400000));
+  const checkInDue = () => !!(S.goal && S.plan && S.goal.mode !== 'manual' && (!S.lastCheckIn || Date.now() - S.lastCheckIn >= 7 * 86400000));
 
-  function libListHTML() {
-    const q = ui.foodQ.toLowerCase();
+  function libListHTML(full) {
+    const q = ui.foodQ.toLowerCase(), lim = full ? 300 : 80;
     const flist = visibleFoods().filter(f => (!ui.foodCat || f.cat === ui.foodCat) && (!q || f.name.toLowerCase().includes(q)));
-    const rows = flist.slice(0, 80).map(f => `<div class="li" onclick="M.openFoodEdit('${f.id}')"><div class="sp"><div class="sm">${f.fav ? '<span class="fav">★</span> ' : ''}${esc(f.name)}</div><div class="xs mut num">${f.kcal} kcal / 100g · P ${f.p} · C ${f.c} · F ${f.f}${f.barcode ? ' · ' + esc(f.barcode) : ''}</div></div>${f.source ? `<span class="src-tag ${f.source === 'USDA' ? 'usda' : ''}">${esc(f.source)}</span>` : `<span class="chip">${esc(f.cat)}</span>`}</div>`).join('');
-    return (rows || '<div class="mut sm" style="padding:10px 0">No matching foods.</div>') + (flist.length > 80 ? `<div class="xs dim" style="padding:8px 2px">Showing 80 of ${flist.length} — refine the filter.</div>` : '');
+    const rows = flist.slice(0, lim).map(f => `<div class="li" onclick="M.openFoodEdit('${f.id}')"><div class="sp"><div class="sm">${f.fav ? '<span class="fav">★</span> ' : ''}${esc(f.name)}</div><div class="xs mut num">${f.kcal} kcal / 100g · P ${f.p} · C ${f.c} · F ${f.f}${f.barcode ? ' · ' + esc(f.barcode) : ''}</div></div>${f.source ? `<span class="src-tag ${f.source === 'USDA' ? 'usda' : ''}">${esc(f.source)}</span>` : `<span class="chip">${esc(f.cat)}</span>`}</div>`).join('');
+    return (rows || '<div class="mut sm" style="padding:10px 0">No matching foods.</div>') + (flist.length > lim ? `<div class="xs dim" style="padding:8px 2px">Showing ${lim} of ${flist.length} — refine the filter.</div>` : '');
   }
 
   // ---------- Modals ----------
@@ -765,7 +920,7 @@
     if (m.type === 'scan') {
       return `<div class="modal" onclick="if(event.target===this)M.closeModal()"><div class="sheet">
         <div class="row" style="margin-bottom:10px"><b class="sp" style="font-size:17px">Scan Barcode / QR</b>
-          <select style="width:auto;min-height:34px;padding:4px 8px;font-size:13px" onchange="M.scanMeal(this.value)">${C.MEALS.map(x => `<option ${x === m.meal ? 'selected' : ''}>${x}</option>`).join('')}</select>
+          <select style="width:auto;min-height:34px;padding:4px 8px;font-size:13px" onchange="M.scanMeal(this.value)">${mealOpts(m.meal)}</select>
           <button class="sm ghost" onclick="M.closeModal()">Close</button></div>
         <div class="scan-wrap">
           <video id="scan_vid" playsinline muted></video>
@@ -787,7 +942,7 @@
     if (m.type === 'add') {
       const sub = m.sub || 'foods';
       const src = m.src || 'local';
-      let body = `<div class="row" style="margin-bottom:10px"><b class="sp" style="font-size:17px">Add to ${esc(m.meal)}</b><button class="sm" onclick="M.openScan('${esc(m.meal)}')">${ICONS.scan} Scan</button><button class="sm ghost" onclick="M.closeModal()">Close</button></div>
+      let body = `<div class="row" style="margin-bottom:10px"><b class="sp" style="font-size:17px">Add to ${esc(m.meal)}</b><button class="sm" onclick="M.openScan(${js(m.meal)})">${ICONS.scan} Scan</button><button class="sm ghost" onclick="M.closeModal()">Close</button></div>
         <div class="seg"><button class="${sub === 'foods' ? 'on' : ''}" onclick="M.addSub('foods')">Foods</button><button class="${sub === 'meals' ? 'on' : ''}" onclick="M.addSub('meals')">Saved Meals</button><button class="${sub === 'quick' ? 'on' : ''}" onclick="M.addSub('quick')">Quick Add</button></div>`;
       if (sub === 'foods') {
         if (m.picked && !FOOD[m.picked]) {
@@ -798,7 +953,7 @@
           const grams = m.unitMode === 'srv' ? (m.qty * f.srvG) : m.qty;
           const n = C.foodNutrients(f, grams);
           body += `<div class="card hero"><div class="row"><b class="sp">${esc(f.name)}</b><button class="star ${f.fav ? 'on' : ''}" title="Favorite" onclick="M.toggleFav('${f.id}')">${f.fav ? '★' : '☆'}</button><button class="sm ghost" onclick="M.unpickFood()">Change</button></div>
-            ${m.editId ? `<div style="margin-top:10px"><label class="xs mut">Meal<select onchange="M.setMeal(this.value)">${C.MEALS.map(x => `<option ${x === m.meal ? 'selected' : ''}>${x}</option>`).join('')}</select></label></div>` : ''}
+            ${m.editId ? `<div style="margin-top:10px"><label class="xs mut">Meal<select onchange="M.setMeal(this.value)">${mealOpts(m.meal)}</select></label></div>` : ''}
             <div class="g2" style="margin:10px 0"><label class="xs mut">Amount<input id="a_qty" type="number" step="any" inputmode="decimal" value="${m.qty}" oninput="M.setQty(this.value)"></label>
             <label class="xs mut">Unit<select onchange="M.setUnitMode(this.value)"><option value="srv" ${m.unitMode === 'srv' ? 'selected' : ''}>${esc(f.srvLabel)} (${f.srvG}g)</option><option value="g" ${m.unitMode === 'g' ? 'selected' : ''}>Grams (g)</option></select></label></div>
             <div id="a_prev" class="g4">
@@ -828,12 +983,12 @@
       } else if (sub === 'meals') {
         body += S.recipes.length ? S.recipes.map(rc => {
           const t = C.recipeTotals(rc, FOOD).perServing;
-          return `<div class="li" onclick="M.logRecipe('${rc.id}','${m.meal}')"><div class="sp"><b class="sm">${esc(rc.name)}</b><div class="xs mut num">${r0(t.kcal)} kcal · P ${r0(t.p)} · C ${r0(t.c)} · F ${r0(t.f)}</div></div><span class="chip sel">+ Log</span></div>`;
+          return `<div class="li" onclick="M.logRecipe('${rc.id}',${js(m.meal)})"><div class="sp"><b class="sm">${esc(rc.name)}</b><div class="xs mut num">${r0(t.kcal)} kcal · P ${r0(t.p)} · C ${r0(t.c)} · F ${r0(t.f)}</div></div><span class="chip sel">+ Log</span></div>`;
         }).join('') : `<div class="mut sm" style="padding:14px 0">No saved meals yet. Create one on the Plan tab.</div>`;
       } else {
         body += `<input id="q_name" placeholder="Label (e.g. Restaurant lunch)" value="${esc(m.qName || '')}" style="margin-bottom:8px">
           <div class="g2" style="margin-bottom:8px"><label class="xs mut">Calories<input id="q_kcal" type="number" inputmode="numeric" value="${m.qKcal || ''}"></label><label class="xs mut">Protein (g)<input id="q_p" type="number" inputmode="decimal" value="${m.qP || ''}"></label></div>
-          ${m.editId ? `<div style="margin-bottom:8px"><label class="xs mut">Meal<select onchange="M.setMeal(this.value)">${C.MEALS.map(x => `<option ${x === m.meal ? 'selected' : ''}>${x}</option>`).join('')}</select></label></div>` : ''}
+          ${m.editId ? `<div style="margin-bottom:8px"><label class="xs mut">Meal<select onchange="M.setMeal(this.value)">${mealOpts(m.meal)}</select></label></div>` : ''}
           <div class="g3" style="margin-bottom:12px"><label class="xs mut">Carbs (g)<input id="q_c" type="number" inputmode="decimal" value="${m.qC || ''}"></label><label class="xs mut">Fat (g)<input id="q_f" type="number" inputmode="decimal" value="${m.qF || ''}"></label><label class="xs mut">Fiber (g)<input id="q_fib" type="number" inputmode="decimal" value="${m.qFib || ''}"></label></div>
           <button class="pri" style="width:100%" onclick="M.commitQuick()">${m.editId ? 'Update entry' : 'Add to ' + esc(m.meal)}</button>
           ${m.editId ? `<button class="bad ghost" style="width:100%;margin-top:6px" onclick="M.delEntry('${m.editId}')">Delete entry</button>` : ''}`;
@@ -935,8 +1090,45 @@
         <div class="g2" style="margin-top:12px">${m.id ? '<button class="bad" onclick="M.delRecipe()">Delete</button>' : '<button onclick="M.closeModal()">Cancel</button>'}<button class="pri" onclick="M.saveRecipe()">Save meal</button></div>
       </div></div>`;
     }
+
+    if (m.type === 'copy') {
+      const src = S.logs[m.src] || [], into = m.into || '';
+      const srcMeals = dayMeals(src).filter(x => src.some(e => e.meal === x));
+      const chosen = src.filter(e => m.sel[e.meal] !== false);
+      const chips = copySources(ui.date).slice(0, 10).map(dk => `<button class="chip ${dk === m.src ? 'sel' : ''}" onclick="M.copyF('src','${dk}')">${esc(shortDay(dk))}</button>`).join('');
+      return `<div class="modal" onclick="if(event.target===this)M.closeModal()"><div class="sheet">
+        <div class="row" style="margin-bottom:10px"><b class="sp" style="font-size:17px">Copy to ${esc(dayLabel(ui.date))}</b><button class="sm ghost" onclick="M.closeModal()">Close</button></div>
+        <div class="xs mut" style="margin-bottom:6px">From</div>
+        <div class="chips hscroll" style="margin-bottom:8px">${chips}</div>
+        <label class="xs mut">Or pick a date<input type="date" value="${esc(m.src)}" max="${C.dateKey()}" onchange="M.copyF('src',this.value)"></label>
+        <div class="card" style="padding:4px 15px;margin-top:12px">${srcMeals.length ? srcMeals.map(x => {
+          const it = src.filter(e => e.meal === x), t = C.dayTotals(it, FOOD), on = m.sel[x] !== false;
+          return `<label class="li" style="cursor:pointer"><input type="checkbox" ${on ? 'checked' : ''} onchange="M.copyMeal(${js(x)},this.checked)"><div class="sp"><b class="sm">${esc(x)}</b><div class="xs mut num">${it.length} item${it.length === 1 ? '' : 's'} · ${r0(t.kcal)} kcal · ${esc(it.map(e => C.entryName(e, FOOD)).slice(0, 3).join(', '))}${it.length > 3 ? '…' : ''}</div></div></label>`;
+        }).join('') : `<div class="mut sm" style="padding:12px 0">Nothing logged on ${esc(dstr(m.src))}.</div>`}</div>
+        <label class="xs mut">Into<select onchange="M.copyF('into',this.value)"><option value="" ${!into ? 'selected' : ''}>Same meals</option>${meals().map(x => `<option value="${esc(x)}" ${x === into ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
+        <button class="pri" style="width:100%;margin-top:12px" ${chosen.length ? '' : 'disabled'} onclick="M.copyGo()">Copy ${chosen.length} item${chosen.length === 1 ? '' : 's'}</button>
+      </div></div>`;
+    }
+
+    if (m.type === 'pfood') { // planner: add or swap a food in a meal
+      const q = (m.q || '').toLowerCase().trim();
+      const list = visibleFoods().filter(f => (!m.role || C.foodRole(f) === m.role) && (!q || f.name.toLowerCase().includes(q)))
+        .sort((a, b) => (b.fav ? 1 : 0) - (a.fav ? 1 : 0) || (q ? (a.name.toLowerCase().startsWith(q) ? 0 : 1) - (b.name.toLowerCase().startsWith(q) ? 0 : 1) : 0)).slice(0, 60);
+      return `<div class="modal" onclick="if(event.target===this)M.closeModal()"><div class="sheet">
+        <div class="row" style="margin-bottom:10px"><b class="sp" style="font-size:17px">${m.idx == null ? 'Add to' : 'Swap in'} ${esc(m.meal)}</b><button class="sm ghost" onclick="M.closeModal()">Close</button></div>
+        <input id="pf_q" placeholder="Search your foods…" value="${esc(m.q || '')}" oninput="M.pfQ(this.value)" style="margin-bottom:8px">
+        <div class="chips" style="margin-bottom:8px">${[['', 'All'], ['p', 'Protein'], ['c', 'Carbs'], ['f', 'Fats']].map(([k, l]) => `<button class="chip ${(m.role || '') === k ? 'sel' : ''}" onclick="M.pfRole('${k}')">${l}</button>`).join('')}</div>
+        <div id="pf_list">${pfListHTML(list)}</div>
+        <div class="xs dim" style="margin-top:8px">Only your library is listed. Foods you find or scan on the Log tab are saved here automatically.</div>
+      </div></div>`;
+    }
     return '';
   }
+  function pfListHTML(list) {
+    return list.map(f => `<div class="li" onclick="M.pfPick('${f.id}')"><div class="sp"><div class="sm">${f.fav ? '<span class="fav">★</span> ' : ''}${esc(f.name)}</div><div class="xs mut num">per 100 g: ${r0(f.kcal)} kcal · P ${r1(f.p)} · C ${r1(f.c)} · F ${r1(f.f)}</div></div></div>`).join('') || '<div class="mut sm" style="padding:12px 0">No matching foods.</div>';
+  }
+  function copySources(dk) { return Object.keys(S.logs).filter(k => k !== dk && (S.logs[k] || []).length).sort((a, b) => (a < dk) === (b < dk) ? b.localeCompare(a) : (a < dk ? -1 : 1)); }
+  const shortDay = (dk) => dk === C.addDays(ui.date, -1) ? (ui.date === C.dateKey() ? 'Yesterday' : 'Day before') : new Date(C.parseDateKey(dk)).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 
   const rcTotHTML = (rc) => { const t = C.recipeTotals(rc, FOOD).perServing; return `Per serving: <b style="color:var(--tx)">${r0(t.kcal)} kcal</b> · P ${r0(t.p)}g · C ${r0(t.c)}g · F ${r0(t.f)}g`; };
   function rcHitsHTML() {
@@ -989,13 +1181,31 @@
 
   // ---------- render (the shell draws the page; this module supplies its views) ----------
   function render() { Shell.render(); }
-  const VIEWS = { log: () => viewLog(), plan: () => viewPlan(), body: () => viewBody() };
+  const VIEWS = { log: () => viewLog(), meals: () => viewPlanner(), plan: () => viewPlan(), body: () => viewBody() };
   // log/plan sit under the Food tab, body under the Body tab
   function setTab(t) { ui.tab = VIEWS[t] ? t : 'log'; Shell.focus(ui.tab === 'body' ? 'body' : 'food'); }
 
   window.mui_toggleMicros = () => { ui.microsOpen = !ui.microsOpen; render(); };
-  window.mui_foodQ = (v) => { ui.foodQ = v; const el = $('#lib_list'); if (el) el.innerHTML = libListHTML(); else render(); }; // keep keyboard up
+  window.mui_foodQ = (v) => { ui.foodQ = v; const el = $('#lib_list'); if (el) el.innerHTML = libListHTML(!el.style.maxHeight); else render(); }; // keep keyboard up
   window.mui_foodCat = (c) => { ui.foodCat = c; render(); };
+
+  /** Manual-target form values, starting from a plan (or sensible numbers when there's none) */
+  function manFrom(p) {
+    p = p || {}; const kcal = r0(p.kcal || 2200), pr = r0(p.p || 160), f = r0(p.f || 70);
+    return { kcal, p: pr, c: r0(p.c != null ? p.c : Math.max(0, (kcal - pr * 4 - f * 9) / 4)), f, fiber: r0(p.fiber || 30) };
+  }
+  /** Copy entries into the open Log day: same meal, or all into `into`. New ids; nutrients stay frozen. */
+  function copyEntries(list, into) {
+    if (!list.length) { toast('Nothing to copy'); return; }
+    S.logs[ui.date] = (S.logs[ui.date] || []).concat(list.map(e => Object.assign(clone(e), { id: C.uid() }, into ? { meal: into } : {})));
+    save(); ui.modal = null; toast(`Copied ${list.length} item${list.length === 1 ? '' : 's'}`); render();
+  }
+  /** Rename a meal everywhere: every logged entry, the planner template and its custom share. */
+  function renameMeal(from, to) {
+    for (const dk in S.logs) for (const e of S.logs[dk] || []) if (e.meal === from) e.meal = to;
+    if (S.mealPlan[from]) { S.mealPlan[to] = (S.mealPlan[to] || []).concat(S.mealPlan[from]); delete S.mealPlan[from]; }
+    const pct = S.settings.split.pct; if (from in pct) { pct[to] = (+pct[to] || 0) + (+pct[from] || 0); delete pct[from]; }
+  }
 
   // ---------- actions ----------
   const M = window.M = {
@@ -1005,10 +1215,19 @@
     shiftDay(d) { ui.date = C.addDays(ui.date, d); render(); },
     toggleRem() { S.settings.showRemaining = !S.settings.showRemaining; save(); render(); },
     addWater(dir) { S.water[ui.date] = Math.max(0, r2((S.water[ui.date] || 0) + dir * waterStep())); save(); render(); },
-    setDayType(dk, v) { if (v) S.dayType[dk] = v; else delete S.dayType[dk]; save(); render(); },
+    setDayType(dk, v) {
+      if (v) S.dayType[dk] = v; else delete S.dayType[dk];
+      // an explicit change to a finished day re-locks it with that day's own plan, not today's
+      if (dk < C.dateKey()) { delete S.dayTgt[dk]; if ((S.logs[dk] || []).length) { const p = computeDayPlan(dk); if (p) S.dayTgt[dk] = slimPlan(p); } }
+      save(); render();
+    },
     cycleSet(k, v) {
-      if (k === 'on') S.settings.cycle = !!v;
-      else { const n = Math.round(+v); if (!(n >= 0 && n <= 1000)) { toast('Enter 0–1000 kcal'); render(); return; } S.settings.cycleShift = n; }
+      let on = !!S.settings.cycle, shift = S.settings.cycleShift;
+      if (k === 'on') on = !!v;
+      else { const n = Math.round(+v); if (!(n >= 0 && n <= 1000)) { toast('Enter 0–1000 kcal'); render(); return; } shift = n; }
+      freezePast(); // past days keep the split they had
+      S.settings.cycle = on; S.settings.cycleShift = shift;
+      if (S.plan) S.planHist = C.recordPlan(S.planHist, C.dateKey(), S.plan, cycleNow());
       save(); render();
     },
     dayMeta(v) { if (v) S.dayMeta[ui.date] = v; else delete S.dayMeta[ui.date]; save(); render(); },
@@ -1017,8 +1236,131 @@
     copyYesterday() {
       const yk = C.addDays(ui.date, -1), prev = S.logs[yk] || [];
       if (!prev.length) { toast('Nothing logged yesterday'); return; }
-      S.logs[ui.date] = (S.logs[ui.date] || []).concat(prev.map(e => Object.assign(clone(e), { id: C.uid() })));
-      save(); toast(`Copied ${prev.length} item${prev.length === 1 ? '' : 's'}`); render();
+      copyEntries(prev, '');
+    },
+    // --- Copy meals from any other day
+    openCopy() {
+      const src = copySources(ui.date)[0]; if (!src) { toast('No other days logged yet'); return; }
+      ui.modal = { type: 'copy', src, sel: {}, into: '' }; render();
+    },
+    copyF(k, v) { if (!ui.modal) return; if (k === 'src') { if (!v) return; ui.modal.sel = {}; } ui.modal[k] = v; render(); },
+    copyMeal(meal, on) { if (!ui.modal) return; ui.modal.sel[meal] = !!on; render(); },
+    copyGo() { const m = ui.modal; copyEntries((S.logs[m.src] || []).filter(e => m.sel[e.meal] !== false), m.into); },
+
+    // --- Meal settings (More → Nutrition → Meals)
+    setSex(v) { S.profile.sex = v === 'female' ? 'female' : 'male'; save(); toast('Saved'); render(); },
+    mealName(i, v) {
+      const ml = meals(), old = ml[i], name = String(v || '').trim().slice(0, 24);
+      if (!name || name === old) { render(); return; }
+      if (ml.includes(name)) { toast('There\'s already a meal called ' + name); render(); return; }
+      const clash = Object.values(S.logs).some(l => (l || []).some(e => e.meal === name));
+      if (clash && !confirm(`Some past entries are already filed under "${name}". Merge "${old}" into it?`)) { render(); return; }
+      renameMeal(old, name); ml[i] = name; save(); render();
+    },
+    mealCount(d) {
+      const ml = meals();
+      if (d > 0 && ml.length < C.MAX_MEALS) { let n = ml.length + 1; while (ml.includes('Meal ' + n)) n++; ml.push('Meal ' + n); }
+      else if (d < 0 && ml.length > 1) M.mealDel(ml.length - 1, true);
+      save(); render();
+    },
+    mealMove(i, d) { const ml = meals(), j = i + d; if (j < 0 || j >= ml.length) return; [ml[i], ml[j]] = [ml[j], ml[i]]; save(); render(); },
+    mealDel(i, quiet) {
+      const ml = meals(); if (ml.length <= 1) return;
+      const name = ml[i];
+      if (!quiet && !confirm(`Remove "${name}" from your meals? Anything already logged to it stays on its day.`)) return;
+      ml.splice(i, 1); delete S.mealPlan[name]; delete S.settings.split.pct[name];
+      save(); render();
+    },
+    mealsReset() {
+      if (!confirm('Go back to Breakfast, Lunch, Dinner and Snacks? Past entries keep the meal names they were logged with.')) return;
+      S.settings.meals = C.MEALS.slice(); save(); render();
+    },
+
+    // --- Manual targets
+    startManual() {
+      setTab('plan');
+      ui.wiz = { step: 'manual', mode: 'manual', direct: true, first: !S.goal, sex: S.profile.sex, man: manFrom(S.plan) };
+      render(); window.scrollTo(0, 0);
+    },
+    manF(k, v) {
+      const t = ui.wiz && ui.wiz.man; if (!t) return;
+      t[k] = Math.max(0, Math.round(parseFloat(v) || 0));
+      if (k === 'kcal') { t.c = Math.max(0, Math.round((t.kcal - t.p * 4 - t.f * 9) / 4)); const el = $('#mt_c'); if (el) el.value = t.c; }
+      else if (k !== 'fiber') { t.kcal = r0(t.p * 4 + t.c * 4 + t.f * 9); const el = $('#mt_k'); if (el) el.value = t.kcal; }
+      const n = $('#mt_note'); if (n) n.innerHTML = manNote(t);
+    },
+    saveManual() {
+      const w = ui.wiz, t = w.man;
+      if (!(t.kcal >= 800 && t.kcal <= 8000)) { toast('Calories should be between 800 and 8000'); return; }
+      if (!(t.p > 0)) { toast('Enter a protein target'); return; }
+      if (w.first) S.profile.sex = w.sex === 'female' ? 'female' : 'male';
+      const exp = C.estimateExpenditure(S.profile, S.weights, S.logs, FOOD, coachOpts());
+      setPlan({ kcal: t.kcal, p: t.p, c: t.c, f: t.f, fiber: t.fiber || 30, tdee: exp.tdee, dailyDelta: 0, rateLbWk: 0, weeksToGoal: null, etaDate: null, manual: true, updatedAt: Date.now() });
+      S.goal = { mode: 'manual', startedAt: Date.now() };
+      ui.wiz = null; setTab('log'); save(); toast('Targets saved'); render(); window.scrollTo(0, 0);
+    },
+
+    // --- Meal planner
+    pShift(d) { ui.pdate = C.addDays(ui.pdate, d); render(); },
+    pSplit(mode) {
+      const sp = S.settings.split, ml = meals();
+      if (mode === 'custom' && !ml.some(x => +sp.pct[x] > 0)) { const each = Math.floor(100 / ml.length); ml.forEach((x, i) => { sp.pct[x] = i === ml.length - 1 ? 100 - each * (ml.length - 1) : each; }); }
+      sp.mode = mode === 'custom' ? 'custom' : 'even'; save(); render();
+    },
+    pPct(meal, v) { S.settings.split.pct[meal] = C.clamp(Math.round(+v || 0), 0, 100); save(); render(); },
+    pFill(meal, avoid) {
+      if (!avoid) { avoid = new Set(); for (const k in S.mealPlan) if (k !== meal) (S.mealPlan[k] || []).forEach(it => avoid.add(it.foodId)); }
+      const s = C.suggestFoods(visibleFoods(), S.logs, meal, { avoid });
+      const items = ['p', 'c', 'f'].map(r => s[r]).filter(Boolean).map(id => ({ foodId: id, grams: 0, lock: false }));
+      if (!items.length) { toast('Add some foods to your library first'); return; }
+      items.forEach(it => avoid.add(it.foodId));
+      S.mealPlan[meal] = items; save(); render();
+    },
+    pFillAll() {
+      const ml = meals(), empty = ml.filter(x => !(S.mealPlan[x] || []).length);
+      const todo = empty.length ? empty : (confirm('Every meal already has foods. Replace them all with new picks?') ? ml : []);
+      if (!todo.length) return;
+      const plan = dayPlan(ui.pdate), sp = S.settings.split, mt = plan ? C.mealTargets(plan, ml, sp.mode === 'custom' ? sp.pct : {}) : [];
+      const avoid = new Set(); for (const k in S.mealPlan) if (!todo.includes(k)) (S.mealPlan[k] || []).forEach(it => avoid.add(it.foodId));
+      todo.forEach(x => { const t = mt[ml.indexOf(x)]; if (!t || t.kcal > 0) M.pFill(x, avoid); });
+    },
+    pClearAll() { if (!confirm('Clear every meal in the planner?')) return; S.mealPlan = {}; save(); render(); },
+    pDel(meal, idx) { (S.mealPlan[meal] || []).splice(idx, 1); save(); render(); },
+    pGrams(meal, idx, v) {
+      const it = (S.mealPlan[meal] || [])[idx]; if (!it) return;
+      const g = parseFloat(v);
+      if (v === '' || !(g >= 0)) { it.lock = false; } else { it.grams = r1(g); it.lock = true; }
+      save(); render();
+    },
+    pLock(meal, idx) {
+      const it = (S.mealPlan[meal] || [])[idx]; if (!it) return;
+      if (it.lock) it.lock = false;
+      else { // keep the amount it's showing now
+        const plan = dayPlan(ui.pdate), ml = meals(), sp = S.settings.split;
+        const t = plan ? C.mealTargets(plan, ml, sp.mode === 'custom' ? sp.pct : {})[ml.indexOf(meal)] : null;
+        it.grams = t ? plannerMeal(meal, t).grams[idx] : it.grams; it.lock = true;
+      }
+      save(); render();
+    },
+    pAdd(meal) { ui.modal = { type: 'pfood', meal, idx: null, q: '', role: '' }; render(); },
+    pSwap(meal, idx) { const it = (S.mealPlan[meal] || [])[idx], f = it && FOOD[it.foodId]; ui.modal = { type: 'pfood', meal, idx, q: '', role: f ? C.foodRole(f) : '' }; render(); },
+    pfQ(v) {
+      const m = ui.modal; m.q = v; const q = v.toLowerCase().trim(), el = $('#pf_list'); if (!el) { render(); return; }
+      el.innerHTML = pfListHTML(visibleFoods().filter(f => (!m.role || C.foodRole(f) === m.role) && (!q || f.name.toLowerCase().includes(q))).sort((a, b) => (b.fav ? 1 : 0) - (a.fav ? 1 : 0)).slice(0, 60));
+    },
+    pfRole(r) { ui.modal.role = r; render(); },
+    pfPick(id) {
+      const m = ui.modal, list = S.mealPlan[m.meal] || (S.mealPlan[m.meal] = []);
+      if (m.idx == null) list.push({ foodId: id, grams: 0, lock: false });
+      else if (list[m.idx]) list[m.idx] = { foodId: id, grams: 0, lock: false };
+      ui.modal = null; save(); render();
+    },
+    pLog(meal) {
+      const plan = dayPlan(ui.pdate), ml = meals(), sp = S.settings.split; if (!plan) return;
+      const t = C.mealTargets(plan, ml, sp.mode === 'custom' ? sp.pct : {})[ml.indexOf(meal)], r = plannerMeal(meal, t);
+      const list = S.logs[ui.pdate] || (S.logs[ui.pdate] = []); let n = 0;
+      r.items.forEach((it, i) => { const g = r.grams[i], f = r.foods[i]; if (g > 0) { list.push({ id: C.uid(), meal, foodId: f.id, grams: r1(g), snap: C.snapFood(f) }); n++; } });
+      save(); toast(n ? `Logged ${n} item${n === 1 ? '' : 's'} to ${meal}` : 'Nothing to log'); render();
     },
 
     // --- Scanner
@@ -1164,8 +1506,8 @@
       const g = S.goal || {};
       setTab('plan');
       ui.wiz = {
-        step: 'mode',
-        mode: g.mode || 'lose',
+        step: 'mode', first: !S.goal,
+        mode: g.mode && g.mode !== 'manual' ? g.mode : 'lose',
         sex: S.profile.sex, age: S.profile.age, heightIn: S.profile.heightIn,
         startWeightLb: baseW, bfPct: baseBf, bfSince: S.profile.bfSince || '', logWeight: false, activity: S.profile.activity,
         targetWeightLb: g.targetWeightLb || r1(baseW * 0.92),
@@ -1178,6 +1520,7 @@
     },
     wizSet(k, v, next) {
       ui.wiz[k] = v;
+      if (k === 'mode' && v === 'manual') { if (!ui.wiz.man) ui.wiz.man = manFrom(S.plan); ui.wiz.step = next; render(); window.scrollTo(0, 0); return; }
       if (k === 'mode') {
         if (v === 'lose') { ui.wiz.ratePctWk = 0.75; if (ui.wiz.targetWeightLb >= ui.wiz.startWeightLb) ui.wiz.targetWeightLb = r1(ui.wiz.startWeightLb * 0.92); }
         else if (v === 'gain') { ui.wiz.ratePctWk = 0.25; if (ui.wiz.targetWeightLb <= ui.wiz.startWeightLb) ui.wiz.targetWeightLb = r1(ui.wiz.startWeightLb * 1.06); }
@@ -1208,15 +1551,15 @@
       S.profile = res.profile;
       S.goal = { mode: w.mode, targetWeightLb: w.targetWeightLb, ratePctWk: w.ratePctWk, targetDate: w.targetDate, protTier: w.protTier, split: w.split, startedAt: Date.now() };
       S.weights = res.weights.map(x => x.id ? x : Object.assign({ id: C.uid() }, x));
-      S.plan = res.plan;
+      setPlan(res.plan);
       S.lastCheckIn = Date.now();
       ui.wiz = null; setTab('log'); save(); toast('Nutrition plan ready'); render(); window.scrollTo(0, 0);
     },
-    openCheckIn() { if (!S.goal) { M.startWiz(); return; } ui.modal = { type: 'checkin' }; render(); },
+    openCheckIn() { if (!S.goal) { M.startWiz(); return; } if (S.goal.mode === 'manual') { M.startManual(); return; } ui.modal = { type: 'checkin' }; render(); },
     keepCheckIn() { S.lastCheckIn = Date.now(); save(); ui.modal = null; toast('Targets unchanged'); render(); },
     applyCheckIn() {
       const ci = C.weeklyCheckIn(S.profile, S.goal, S.weights, S.logs, FOOD, S.plan, coachOpts());
-      S.plan = ci.proposed; S.lastCheckIn = Date.now();
+      setPlan(ci.proposed); S.lastCheckIn = Date.now();
       save(); ui.modal = null; toast(`Updated to ${ci.proposed.kcal} kcal/day`); render();
     },
 
@@ -1313,6 +1656,8 @@
   function checkRollover() {
     const t = C.dateKey();
     if (t === lastToday) return;
+    if (freezePast()) save(); // the day that just ended keeps its targets
+    if (ui.pdate === lastToday) ui.pdate = t;
     if (ui.date === lastToday) { ui.date = t; if (!ui.modal) render(); } // don't tear down an open sheet/scanner
     lastToday = t;
   }
@@ -1338,10 +1683,11 @@
     set tab(t) { ui.tab = VIEWS[t] ? t : 'log'; },
     state: () => S,
     exportState() { const out = clone(S); out.settings.usdaKey = ''; return out; }, // API key never leaves the device
-    replace(j) { const key = S.settings.usdaKey; S = load(j); if (!S.settings.usdaKey) S.settings.usdaKey = key; reindex(); ui.date = C.dateKey(); return S; },
-    reset() { S = fresh(); reindex(); ui.date = C.dateKey(); },
+    replace(j) { const key = S.settings.usdaKey; S = load(j); if (!S.settings.usdaKey) S.settings.usdaKey = key; reindex(); ui.date = ui.pdate = C.dateKey(); return S; },
+    reset() { S = fresh(); reindex(); ui.date = ui.pdate = C.dateKey(); },
     unit: () => S.settings.unit === 'kg' ? 'kg' : 'lb',
     plan: () => S.plan,
+    dayPlan, freezePast,
     cycle: () => ({ on: !!S.settings.cycle, shift: S.settings.cycleShift }),
     dayType: (dk) => S.dayType[dk] || '',
     dayKindSwitch,
@@ -1349,6 +1695,7 @@
     upsertWeight,
     hasData: () => !!(Object.keys(S.logs).length || S.weights.length || S.goal),
     hasGoal: () => !!S.goal,
-    checkInDue, todayCard, unitsHTML, foodDbHTML, libraryHTML,
+    checkInDue, todayCard, unitsHTML, foodDbHTML, libraryHTML, nutritionSettingsHTML, mealSettingsHTML,
+    foodCount: () => visibleFoods().length,
   };
 })();
