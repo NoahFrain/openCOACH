@@ -8,9 +8,9 @@ Training, nutrition and bodyweight in one offline-first web app for iPhone and A
 |---|---|
 | **Today** | Next workout this week (or resume one in progress), today's intake vs. targets, trend weight + weigh-in. Install tip, backup reminder and weekly check-in appear here |
 | **Train** | Workout · Mesocycle · Progress. The sub-nav hides mid-workout and inside the mesocycle wizard |
-| **Food** | Log · Plan & Coach |
+| **Food** | Log · Planner · Plan & Coach |
 | **Body** | Weigh-ins, trend weight, body composition, adaptive expenditure, intake history |
-| **More** | Appearance (dark / light / match phone), backup / restore, CSV exports, units, training settings, food databases, workout history, exercise library, food library, replay tutorial, erase all |
+| **More** | Backup / restore, CSV exports, appearance, units, Nutrition (sex, meals), training settings, food databases, Libraries (exercise and food library, each on its own page), workout history, replay tutorial, erase all |
 
 ## Store apps (iOS / Android)
 
@@ -79,8 +79,11 @@ gains: {
 
 ```js
 macros: {
-  settings: { unit, waterUnit, showRemaining, waterGoalOz, usdaKey, cycle, cycleShift },     // usdaKey never exported
-  profile, goal, plan, lastCheckIn,
+  settings: { unit, waterUnit, showRemaining, waterGoalOz, usdaKey, cycle, cycleShift, meals: [names], split: { mode: 'even' | 'custom', pct: { meal: % } } },  // usdaKey never exported
+  profile, goal, plan, lastCheckIn,                                         // goal.mode: lose | maintain | gain | manual
+  planHist: [ { from: 'YYYY-MM-DD', plan, cycle: { on, shift } } ],        // every target change
+  dayTgt:   { 'YYYY-MM-DD': { kcal, p, c, f, fiber, dayKind, dayShift } }, // targets frozen once a logged day ends
+  mealPlan: { meal: [ { foodId, grams, lock } ] },                        // Planner template
   foods:   [ { id, name, cat, srvLabel, srvG, kcal, p, c, f, fiber, na, k, ca, fe, vitd, barcode?, source?, fav?, hidden? } ],  // per 100 g
   recipes: [ { id, name, servings, items: [ { foodId, grams } ] } ],
   dayType: { 'YYYY-MM-DD': 'T' | 'R' },                                   // manual training/rest marks
@@ -93,6 +96,8 @@ macros: {
 
 - `snap` is a frozen per-100 g copy of the food at log time, so editing or deleting a food never rewrites history.
 - Deleting a food sets `hidden: true` so past entries and saved meals still resolve.
+- Entries store the meal **name**. Renaming a meal (More → Nutrition → Meals) rewrites it across every day; removing one leaves past entries on their days, shown under the old name.
+- **Locked targets.** `MACROS.dayPlan(dk)` (and `Shell.dayPlan`) returns today's plan for today and later. A past day uses its frozen `dayTgt` entry, or failing that the `planHist` entry in effect then (plan + training/rest split). Every target change (wizard, check-in, manual edit, split toggle) freezes all finished logged days first, as do boot, restore and midnight rollover. Re-marking a past day as training/rest re-freezes it with that day's own plan. The coaching day threshold and the Body 14-day chart use each day's own target.
 
 ## Training
 
@@ -239,6 +244,9 @@ Filterable by priority tier and by current mesocycle vs. all time.
 
 - **Goal and plan builder:** fat loss, maintenance or muscle gain.
   - Inputs: body stats with optional body fat %, target weight, weekly pace or target date, protein tier, carb/fat split.
+  - Sex is asked once, on first setup; after that it's changed in More → Nutrition.
+- **Manual targets:** enter calories, protein, carbs, fat and fiber yourself (wizard option, or *Enter targets manually* on Plan & Coach). Typing calories fills carbs; changing a macro updates calories. Check-ins are off in this mode; *Switch to a goal* turns coaching back on.
+- **Planner** (Food → Planner): splits the day's targets (training/rest aware) across your meals, evenly or by custom %. *Fill* picks a protein, carb and fat source per meal (what you've logged in that meal most, then favorites, then sensible seeds; protein varies across meals) and `solveGrams` sizes them by non-negative least squares on kcal-weighted P/C/F error. Typing an amount locks it (*set*) and the rest re-solves around it; *Log to today* adds the meal to that day.
 - **Adaptive expenditure and weekly check-in:** an EWMA weight trend (gaps linearly interpolated) plus rolling intake gives an adaptive TDEE. Every 7 days, review the proposed targets and **Apply** or **Keep current**.
 - **Coaching days.** Only finished days feed the expenditure model.
   - A day counts when it's before today and either marked **complete** or logged at ≥ max(400 kcal, 50% of target).
@@ -246,7 +254,9 @@ Filterable by priority tier and by current mesocycle vs. all time.
   - The status card at the bottom of each Log day shows and overrides this.
 - **Logging:** + Add per meal.
   - Favorites, Recent and Frequent lists.
-  - Quick Add, Copy yesterday, Saved Meals / recipes.
+  - Quick Add, Saved Meals / recipes.
+  - **Copy meals from another day:** pick any logged day (recent chips or a date), tick the meals to bring over, keep their meals or put everything into one. *Copy yesterday's meals* stays as a one-tap shortcut on an empty day.
+  - Meals per day (1–8) and their names are set in More → Nutrition → Meals.
   - Water tracking; fiber, sodium, potassium, calcium, iron and vitamin D bars.
 - **Food databases:**
   - **Open Food Facts** works with no key: text search and UPC/EAN barcodes.
@@ -301,6 +311,15 @@ Static files: upload the folder to any HTTPS host (e.g. GitHub Pages), open it i
 
 ## Changelog
 
+### v1.8 — 2026-11-29
+- **Meal planner** (Food → Planner): per-meal targets (even or custom %), auto-filled food options with solved portions, lockable amounts, log a planned meal in one tap.
+- **Manual nutrition targets** alongside the coached goals.
+- **Locked historical targets:** changing your plan, check-in or training/rest split no longer rewrites past days.
+- **Meals are configurable:** names and count (More → Nutrition → Meals).
+- **Copy meals from any previous day**, per meal, into the same or another meal.
+- **Sex asked once at setup**, then edited in More → Nutrition; the goal editor no longer asks.
+- **More tidied:** exercise and food libraries moved to their own pages under Libraries.
+
 ### v1.4 — 2026-11-23
 - **openCOACH Pro subscriptions:** hard paywall after the intro tour with a 7-day trial (annual / 6-month / monthly) via RevenueCat → StoreKit / Play Billing. Off on the web and in builds without keys (`config.js`). Offline grace, Restore, Manage, Export my data from the paywall. See `docs/SUBSCRIPTIONS.md`.
 
@@ -327,7 +346,7 @@ Static files: upload the folder to any HTTPS host (e.g. GitHub Pages), open it i
 ## Notes and limits
 
 - Data lives in `localStorage` on one device (~5 MB). Moving to IndexedDB is the next step before sync.
-- No accounts or sync yet (More shows it as planned).
+- No accounts or sync yet.
 - Step sizes are lb-based, so kg users see converted steps.
 - Estimated 1RM uses Epley and gets unreliable above ~15 reps.
 - The rest timer can't alert when the phone is locked; iOS web apps can't vibrate.

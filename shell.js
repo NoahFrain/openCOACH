@@ -68,12 +68,9 @@
       return i.fixed && i.scheduled.length ? 'train' : 'rest';
     },
     trainDaysPerWeek() { return window.GAINS.dayInfo().perWeek || 4; },
-    /** Nutrition targets for a date, with the training/rest-day split applied when it's on. */
-    dayPlan(dk) {
-      const M = window.MACROS, plan = M.plan(); if (!plan) return null;
-      const c = M.cycle();
-      return window.MCore.dayTargets(plan, { on: c.on, shift: c.shift, trainDays: Shell.trainDaysPerWeek(), kind: c.on ? Shell.dayKind(dk) : null });
-    },
+    /** Nutrition targets for a date, with the training/rest-day split applied when it's on.
+     *  Past days return the targets they had (locked), not today's. */
+    dayPlan(dk) { return window.MACROS.dayPlan(dk); },
 
     // ---- theme: 'dark' | 'light' | 'auto' (follows the phone) ----
     theme: () => Shell.meta.theme || 'dark',
