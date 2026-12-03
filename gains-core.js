@@ -184,7 +184,7 @@ Ab Wheel|Abs|8-15|5`.trim().split('\n');
         ['Shoulders & Arms', [['Shoulder Press (Dumbbell)', 3], ['Lateral Raise (Cable)', 4], ['Reverse Fly (Cable)', 3], ['Incline Bicep Curl (Dumbbell)', 3], ['Overhead Triceps Extension (Cable)', 3], ['Hammer Curl (Dumbbell)', 2]]],
         ['Upper Pump', [['Bench Press (Dumbbell)', 3], ['Seated Row (Cable)', 3], ['Lateral Raise (Machine)', 4], ['Shrug (Dumbbell)', 3], ['Preacher Curl (Machine)', 2], ['Triceps Extension (Dumbbell)', 2]]],
       ] },
-    { id: 'glute4', group: "Women's splits", name: 'Glute Builder 4-day', tag: 'Glutes three times a week, upper body twice. Built to pass the jeans test.', weeks: 5,
+    { id: 'glute4', group: 'For the girls', name: 'Glute Builder 4-day', tag: 'Glutes three times a week, upper body twice. Built to pass the jeans test.', weeks: 5,
       prio: { Glutes: 'P', Hamstrings: 'P' },
       days: [
         ['Glutes & Hamstrings', [['Hip Thrust (Barbell)', 4], ['Romanian Deadlift (Barbell)', 3], ['Seated Leg Curl (Machine)', 3], ['Hip Abduction (Machine)', 3]]],
@@ -192,7 +192,7 @@ Ab Wheel|Abs|8-15|5`.trim().split('\n');
         ['Glutes & Quads', [['Bulgarian Split Squat (Dumbbell)', 3], ['Squat (Smith Machine)', 3], ['Glute Kickback (Cable)', 3], ['Leg Extension (Machine)', 3], ['Standing Calf Raise (Machine)', 3]]],
         ['Upper B + Glutes', [['Incline Bench Press (Dumbbell)', 3], ['Chest Supported Row (Dumbbell)', 3], ['Lateral Raise (Cable)', 3], ['Face Pull (Cable)', 3], ['Hip Thrust (Barbell)', 3], ['Back Extension', 2]]],
       ] },
-    { id: 'hourglass5', group: "Women's splits", name: 'Hourglass 5-day', tag: 'Wider shoulders and back, rounder glutes, and no heavy oblique work, so the waist stays snatched.', weeks: 5,
+    { id: 'hourglass5', group: 'For the girls', name: 'Hourglass 5-day', tag: 'Wider shoulders and back, rounder glutes, and no heavy oblique work, so the waist stays snatched.', weeks: 5,
       prio: { Glutes: 'P', 'Side Delts': 'P', Back: 'P' },
       days: [
         ['Glutes', [['Hip Thrust (Barbell)', 4], ['Romanian Deadlift (Dumbbell)', 3], ['Hip Abduction (Machine)', 3], ['Lying Leg Curl (Machine)', 3], ['Standing Calf Raise (Machine)', 3]]],
@@ -201,7 +201,7 @@ Ab Wheel|Abs|8-15|5`.trim().split('\n');
         ['Upper', [['Assisted Pull Up (Machine)', 3], ['Incline Bench Press (Dumbbell)', 3], ['Chest Supported Row (Dumbbell)', 3], ['Lateral Raise (Dumbbell)', 4], ['Triceps Pushdown (Cable)', 2], ['Bicep Curl (Cable)', 2]]],
         ['Glute Pump', [['Hip Thrust (Barbell)', 3], ['Back Extension', 3], ['Seated Leg Curl (Machine)', 3], ['Crunch (Cable)', 3]]],
       ] },
-    { id: 'sculpt3', group: "Women's splits", name: 'Full Body Sculpt 3-day', tag: 'Three days, everything trained, with a little extra love for glutes and shoulders.', weeks: 5,
+    { id: 'sculpt3', group: 'For the girls', name: 'Full Body Sculpt 3-day', tag: 'Three days, everything trained, with a little extra love for glutes and shoulders.', weeks: 5,
       prio: { Glutes: 'P' },
       days: [
         ['Sculpt A', [['Squat (Smith Machine)', 3], ['Hip Thrust (Barbell)', 3], ['Lat Pulldown (Cable)', 3], ['Shoulder Press (Dumbbell)', 3], ['Lateral Raise (Cable)', 2], ['Triceps Pushdown (Cable)', 2]]],
