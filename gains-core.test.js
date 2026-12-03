@@ -165,7 +165,7 @@ its = [{ sets: 3 }]; assert.deepStrictEqual(C.distributeSets(its, 1, C.addRoom({
     const tag = type + ' ' + n + 'd ' + JSON.stringify(prio);
     const all = plan.flatMap(d => d.items.map(it => rb[it.exId]));
     for (const d of plan) {
-      const pats = d.items.map(it => C.patternOf(rb[it.exId]));
+      const pats = d.items.map(it => rb[it.exId].muscle + '|' + C.patternOf(rb[it.exId]));
       assert.strictEqual(new Set(pats).size, pats.length, 'duplicate pattern in ' + d.name + ': ' + tag);
       if (/^Upper/.test(d.name)) {
         const mus = new Set(d.items.map(it => rb[it.exId].muscle));
@@ -182,6 +182,34 @@ its = [{ sets: 3 }]; assert.deepStrictEqual(C.distributeSets(its, 1, C.addRoom({
   const plan = C.generatePlan({ days: 4, prio: {}, type: 'upper-lower', exercises: real, prefer: new Set([ap.id]) });
   const names = plan.flatMap(d => d.items.map(it => rb[it.exId].name));
   assert.ok(names.includes('Assisted Pull Up (Machine)') && !names.includes('Pull Up'), names.join(', '));
+}
+// pattern / isolation: editor overrides beat the name guess
+assert.strictEqual(C.patternOf({ id: 'u1', name: 'Landmine Press' }), 'x:u1', 'unknown name is its own pattern');
+assert.strictEqual(C.patternOf({ id: 'u1', name: 'Landmine Press', pat: 'incline' }), 'incline');
+assert.strictEqual(C.isIso({ name: 'Landmine Press' }), false, 'unknown custom lift counts as compound');
+assert.strictEqual(C.isIso({ name: 'Landmine Press', pat: 'fly' }), true);
+assert.strictEqual(C.isIso({ name: 'Chest Fly (Cable)', iso: false }), false, 'checkbox wins over pattern');
+assert.strictEqual(C.guessPattern('Pendlay Row'), 'row'); assert.strictEqual(C.guessPattern('Nordic Curl'), 'legcurl'); assert.strictEqual(C.guessPattern('Cable Crossover'), 'fly');
+// credit only from compound donor sets; forearms still get credit from every curl
+assert.strictEqual(C.indirectSets('Triceps', { Chest: 10 }, { Chest: 6 }), 3);
+assert.strictEqual(C.indirectSets('Triceps', { Chest: 10 }), 5, 'no compound map: every set counts');
+assert.strictEqual(C.indirectSets('Forearms', { Back: 8, Biceps: 8 }, { Back: 8, Biceps: 0 }), 4);
+assert.strictEqual(C.effectiveVolume({ Chest: 10, Triceps: 4 }, { Chest: 6 }).Triceps, 7);
+// same-day check is per muscle: a hamstring "curl" doesn't block a biceps curl
+{
+  const lib2 = C.seedExercises().concat([{ id: 'unordic', name: 'Nordic Curl', muscle: 'Hamstrings', type: 'Bodyweight', load: 'bw', min: 5, max: 10, inc: 5, pat: 'legcurl' }]);
+  const rb2 = Object.fromEntries(lib2.map(e => [e.id, e]));
+  for (const d of C.generatePlan({ days: 3, prio: {}, type: 'full', exercises: lib2 })) {
+    const bi = d.items.filter(it => rb2[it.exId].muscle === 'Biceps');
+    if (bi.length) assert.ok(bi.some(it => /Curl/.test(rb2[it.exId].name)), d.name);
+  }
+}
+// pass 2: a plan with isolation donor sets gets more direct receiver work than credit-everything would give
+{
+  const real = C.seedExercises(), rb = Object.fromEntries(real.map(e => [e.id, e]));
+  const plan = C.generatePlan({ days: 5, prio: {}, type: 'upper-lower', exercises: real });
+  const dir = C.planVolume(plan, rb), comp = C.planVolume(plan, rb, e => !C.isIso(e)), eff = C.effectiveVolume(dir, comp);
+  for (const mu of ['Triceps', 'Biceps', 'Glutes', 'Rear Delts']) assert.ok(eff[mu] >= C.weeklyTarget(mu, 'N') - 2, mu + ' effective ' + eff[mu]);
 }
 console.log('core v9: all tests passed');
 

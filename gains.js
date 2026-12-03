@@ -123,6 +123,12 @@
   const itRest = (it) => (it && Number.isFinite(it.rest)) ? it.rest : restOf(it && EX[it.exId]);
   const mmss = (sec) => Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
   function lastMeso() { return [...S.mesos].sort((x, y) => y.start - x.start)[0] || null; }
+  const notIso = (e) => !C.isIso(e);
+  /** direct sets, compound (credit-giving) sets and effective sets for a set of plan days */
+  function planVol(days) {
+    const dir = C.planVolume(days, EX), comp = C.planVolume(days, EX, notIso);
+    return { dir, comp, eff: C.effectiveVolume(dir, comp) };
+  }
   function lastRanges() {
     const out = {}; const m = lastMeso(); if (!m) return out;
     m.days.forEach(d => d.items.forEach(it => { out[it.exId] = { min: it.min, max: it.max }; }));
@@ -451,7 +457,7 @@
 
   function viewDraft() {
     const d = ui.draft, muscles = [...new Set(d.days.flatMap(x => x.items.map(i => EX[i.exId] && EX[i.exId].muscle)))].filter(Boolean);
-    const dir = C.planVolume(d.days, EX), vol = C.effectiveVolume(dir);
+    const { dir, comp, eff: vol } = planVol(d.days);
     muscles.push(...Object.keys(vol).filter(mu => muscles.indexOf(mu) < 0 && vol[mu] > 0));
     const perDay = d.days.map(x => x.items.reduce((a, it) => a + (+it.sets || 0), 0));
     let h = brandBar()
@@ -466,12 +472,12 @@
     h += '<h2>Weekly sets</h2>';
     h += muscles.length ? `<div class="card">${muscles.slice().sort((x, y) => C.DAY_ORDER.indexOf(x) - C.DAY_ORDER.indexOf(y)).map(mu => {
       // direct sets vs direct target, judged on the effective total so compound credit still counts
-      const p = d.prio[mu] || 'N', v = dir[mu] || 0, t = Math.max(0, C.directTarget(mu, p, dir)), ind = Math.round(C.indirectSets(mu, dir) * 2) / 2;
+      const p = d.prio[mu] || 'N', v = dir[mu] || 0, t = Math.max(0, C.directTarget(mu, p, dir, comp)), ind = Math.round(C.indirectSets(mu, dir, comp) * 2) / 2;
       const off = (vol[mu] || 0) - C.weeklyTarget(mu, p);
       return `<div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)"><span class="sp sm">${esc(mu)}</span>
         ${ind ? `<span class="xs dim num" style="margin-right:6px">+${ind}</span>` : ''}<span class="sm num" style="width:52px;text-align:right;color:${Math.abs(off) <= 2 ? 'var(--mut)' : off < 0 ? 'var(--warn)' : 'var(--acc-hi)'}">${t || v ? v + ' / ' + t : '—'}</span>
         <button class="chip ${p}" style="min-height:30px;width:88px" onclick="G.cyc('${esc(mu)}')">${{ P: 'Priority', N: 'Normal', M: 'Maintain' }[p]}</button></div>`;
-    }).join('')}<div class="xs mut" style="margin-top:10px">Direct weekly sets vs. target: the sets you'll actually log for that muscle. <span class="dim">+n</span> is credit from compounds that also train it (presses → triceps, rows → biceps and rear delts, squats and hinges → glutes) counted at half a set, which is why those targets look low. Amber means the day layout leaves it short — spread it across another day. Sets per session: <b class="num">${perDay.join(' / ')}</b>${Math.max(...perDay) > C.SESSION_MAX ? ' <span style="color:var(--warn)">— over ' + C.SESSION_MAX + ', consider another day</span>' : ''}.</div></div>` : '<div class="card mut sm">Add exercises below to calculate weekly volume.</div>';
+    }).join('')}<div class="xs mut" style="margin-top:10px">Direct weekly sets vs. target: the sets you'll actually log for that muscle. <span class="dim">+n</span> is credit from compound lifts that also train it (presses → triceps, rows and pulldowns → biceps and rear delts, squats, lunges and hinges → glutes) counted at half a set, which is why those targets look low. Isolation lifts (flyes, leg extensions, leg curls) give no credit. Amber means the day layout leaves it short — spread it across another day. Sets per session: <b class="num">${perDay.join(' / ')}</b>${Math.max(...perDay) > C.SESSION_MAX ? ' <span style="color:var(--warn)">— over ' + C.SESSION_MAX + ', consider another day</span>' : ''}.</div></div>` : '<div class="card mut sm">Add exercises below to calculate weekly volume.</div>';
     h += '<h2>Days</h2>';
     d.days.forEach((day, di) => {
       h += `<div class="card"><div class="row"><input value="${esc(day.name)}" oninput="gui_day(${di},this.value)"><button class="ico" title="Duplicate day" onclick="G.dupDay(${di})">⧉</button><button class="ico ghost bad" title="Delete day" onclick="G.delDay(${di})">✕</button></div>`;
@@ -507,15 +513,18 @@
       <button class="pri" style="width:100%" onclick="G.wizStep('prio')">Next: priorities ›</button>`;
 
     if (w.step === 'prio') {
-      const dt = C.directTargets(w.prio), np = C.prioCount(w.prio);
+      // preview the real generator (two passes, actual lift picks) so these match step 4
+      const prev = lastMeso(), prefer = new Set(prev ? prev.days.flatMap(d => d.items.map(i => i.exId)) : []);
+      const pv = planVol(C.generatePlan({ days: w.days, prio: w.prio, type: w.type === 'upper-lower' ? 'upper-lower' : 'full', exercises: S.exercises, prefer }));
+      const dt = pv.dir, np = C.prioCount(w.prio);
       const rows = C.DAY_ORDER.map(mu => {
-        const p = w.prio[mu] || 'N', ind = C.indirectSets(mu, dt);
+        const p = w.prio[mu] || 'N', ind = C.indirectSets(mu, pv.dir, pv.comp);
         return `<div class="row" style="padding:7px 0;border-bottom:1px solid var(--line)"><span class="sp sm">${esc(mu)}</span>
-          <span class="mut xs num" style="width:92px;text-align:right">${dt[mu]} sets${ind ? `<span class="dim"> +${Math.round(ind * 2) / 2}</span>` : ''}</span>
+          <span class="mut xs num" style="width:92px;text-align:right">${dt[mu] || 0} sets${ind ? `<span class="dim"> +${Math.round(ind * 2) / 2}</span>` : ''}</span>
           <button class="chip ${p}" style="min-height:32px;width:94px" onclick="G.wizPrio('${esc(mu)}')">${{ P: 'Priority', N: 'Normal', M: 'Maintain' }[p]}</button></div>`;
       }).join('');
       return wizHead('Muscle priority', 'Step 2 of 4', 'days')
-        + `<div class="card">${rows}<div class="xs mut" style="margin-top:12px">Direct weekly sets per muscle; <span class="dim">+n</span> is credit from compounds (presses for triceps, rows for biceps and rear delts, squats and hinges for glutes) counted at half a set. Maintain holds near minimum effective volume, Normal sits in the productive middle, Priority pushes toward the top of MAV. Priority: <b class="num">${np}/${C.MAX_PRIO}</b>.</div></div>
+        + `<div class="card">${rows}<div class="xs mut" style="margin-top:12px">Direct weekly sets per muscle; <span class="dim">+n</span> is credit from compound lifts (presses for triceps, rows and pulldowns for biceps and rear delts, squats, lunges and hinges for glutes) counted at half a set. Flyes, leg extensions and leg curls give none. Exact numbers for your split show on step 4. Maintain holds near minimum effective volume, Normal sits in the productive middle, Priority pushes toward the top of MAV. Priority: <b class="num">${np}/${C.MAX_PRIO}</b>.</div></div>
         <button class="pri" style="width:100%" onclick="G.wizStep('split')">Next: split type ›</button>`;
     }
 
@@ -600,13 +609,23 @@
     // weekly sets
     if (m) {
       const wk = ui.pw || m.week;
-      const done = C.hardSetsByMuscle(S.sessions, EX, s => s.mesoId === m.id && s.week === wk);
-      const tgt = {}; m.days.forEach(d => d.items.forEach(it => { const mu = EX[it.exId] && EX[it.exId].muscle; if (mu) tgt[mu] = (tgt[mu] || 0) + C.plannedSets(it.sets, prioOf(m, mu), wk, m); }));
+      const inWk = s => s.mesoId === m.id && s.week === wk;
+      const done = C.hardSetsByMuscle(S.sessions, EX, inWk), doneComp = C.hardSetsByMuscle(S.sessions, EX, inWk, notIso);
+      const tgt = {}, tgtComp = {}; m.days.forEach(d => d.items.forEach(it => { const ex = EX[it.exId], mu = ex && ex.muscle; if (!mu) return; const n = C.plannedSets(it.sets, prioOf(m, mu), wk, m); tgt[mu] = (tgt[mu] || 0) + n; if (notIso(ex)) tgtComp[mu] = (tgtComp[mu] || 0) + n; }));
+      const cred = (mu) => Math.round(C.indirectSets(mu, done, doneComp) * 2) / 2, credPlan = (mu) => Math.round(C.indirectSets(mu, tgt, tgtComp) * 2) / 2;
       const ms = Object.keys(tgt).filter(mu => ui.pf === 'all' || prioOf(m, mu) === ui.pf).sort((a, b) => C.MUSCLES.indexOf(a) - C.MUSCLES.indexOf(b));
       h += `<h2>Sets this week</h2><div class="card"><div class="row" style="margin-bottom:10px"><button class="ico" onclick="gui_pw(-1)">‹</button><b class="sp num" style="text-align:center">Week ${wk}${C.isDeload(m, wk) ? ' · Deload' : ''}</b><button class="ico" onclick="gui_pw(1)">›</button></div>`;
-      ms.forEach(mu => { const d = done[mu] || 0, t = tgt[mu]; h += `<div class="row" style="padding:6px 0"><span style="width:94px" class="sm">${esc(mu)}</span><span class="chip ${prioOf(m, mu)}" style="width:24px;text-align:center;padding:2px 0">${prioOf(m, mu)}</span><div class="bar sp"><i style="width:${Math.min(100, d / t * 100)}%;background:${d >= t ? 'var(--ok)' : 'var(--acc)'}"></i></div><span class="sm num mut" style="width:46px;text-align:right">${d}/${t}</span></div>`; });
-      const credOnly = Object.keys(C.OVERLAP).filter(mu => !tgt[mu] && C.indirectSets(mu, tgt) >= 1 && (ui.pf === 'all' || prioOf(m, mu) === ui.pf));
-      h += `<div class="xs mut" style="margin-top:8px">Direct sets logged vs. planned.${credOnly.length ? ` ${credOnly.map(esc).join(', ')} ${credOnly.length === 1 ? 'has' : 'have'} no direct work this block; ${credOnly.length === 1 ? "it's" : "they're"} covered by compound credit (half a set per overlapping set).` : ''}</div></div>`;
+      // muscles with no direct work but planned compound credit get a row too
+      const credOnly = Object.keys(C.OVERLAP).filter(mu => !tgt[mu] && credPlan(mu) >= 1 && (ui.pf === 'all' || prioOf(m, mu) === ui.pf));
+      const all = ms.concat(credOnly).sort((a, b) => C.MUSCLES.indexOf(a) - C.MUSCLES.indexOf(b));
+      all.forEach(mu => {
+        const d = done[mu] || 0, t = tgt[mu] || 0, c = cred(mu);
+        const crd = `<span class="xs dim num" style="width:38px;text-align:right">${c ? '+' + c : ''}</span>`;
+        h += `<div class="row" style="padding:6px 0"><span style="width:94px" class="sm">${esc(mu)}</span><span class="chip ${prioOf(m, mu)}" style="width:24px;text-align:center;padding:2px 0">${prioOf(m, mu)}</span>`
+          + (t ? `<div class="bar sp"><i style="width:${Math.min(100, d / t * 100)}%;background:${d >= t ? 'var(--ok)' : 'var(--acc)'}"></i></div>${crd}<span class="sm num mut" style="width:46px;text-align:right">${d}/${t}</span>`
+            : `<span class="sp xs mut" style="padding-left:6px">via compounds</span>${crd}<span class="sm num mut" style="width:46px;text-align:right">—</span>`) + '</div>';
+      });
+      h += `<div class="xs mut" style="margin-top:8px">Direct sets logged vs. planned. <span class="dim">+n</span> is credit logged this week from compound lifts that also train the muscle, at half a set each (isolation lifts give none).</div></div>`;
     }
     // table
     h += '<h2>Muscle summary</h2><div class="card"><table><tr><th>Muscle</th><th>Tier</th><th>Index</th><th>Status</th></tr>';
@@ -757,6 +776,18 @@
       <button class="pri" style="width:100%" onclick="G.finish(true)">Finish workout</button><button class="ghost" style="width:100%;margin-top:8px" onclick="G.closeModal()">Keep training</button></div></div>`;
   }
 
+  // exercise editor: pattern + compound/isolation, '' = follow the name
+  const patLbl = (p) => C.PATTERN_LABELS[p] || 'Own pattern';
+  function patOpts(e) {
+    const g = C.guessPattern(e.name);
+    return `<option value="">Auto: ${esc(g ? patLbl(g) : 'own pattern')}</option>` + Object.entries(C.PATTERN_LABELS).map(([k, l]) => `<option value="${k}" ${e.pat === k ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  }
+  function isoOpts(e) {
+    const auto = C.isIso({ name: e.name, pat: e.pat, id: 'x' }) ? 'Isolation' : 'Compound';
+    const cur = typeof e.iso === 'boolean' ? (e.iso ? 'i' : 'c') : '';
+    return `<option value="">Auto: ${auto}</option><option value="c" ${cur === 'c' ? 'selected' : ''}>Compound</option><option value="i" ${cur === 'i' ? 'selected' : ''}>Isolation</option>`;
+  }
+
   // --- modals
   function modalHTML() {
     const q = ui.modal;
@@ -843,12 +874,15 @@
     if (q.type === 'ex') {
       const e = q.ex;
       return `<div class="modal" onclick="if(event.target===this)G.closeModal()"><div class="sheet"><h1 style="font-size:20px;margin-bottom:12px">${q.id ? 'Edit' : 'New'} exercise</h1>
-        <input id="e_name" value="${esc(e.name)}" placeholder="Name e.g. Cable Row (Cable)" style="margin-bottom:10px">
+        <input id="e_name" value="${esc(e.name)}" placeholder="Name e.g. Cable Row (Cable)" style="margin-bottom:10px" oninput="G.exGuess(this.value)">
         <div class="g2" style="margin-bottom:10px"><label class="xs mut">Muscle<select id="e_mu">${[...C.MUSCLES, 'Other'].map(mu => `<option ${mu === e.muscle ? 'selected' : ''}>${mu}</option>`).join('')}</select></label>
         <label class="xs mut">Equipment<select id="e_type">${C.TYPES.map(t => `<option ${t === (e.type || 'Other') ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>
         <div class="g3"><label class="xs mut">Min reps<input id="e_min" type="number" value="${e.min}"></label><label class="xs mut">Max reps<input id="e_max" type="number" value="${e.max}"></label><label class="xs mut">Step<input id="e_inc" type="number" step="any" value="${e.inc}"></label></div>
         <div class="g2" style="margin-top:10px"><label class="xs mut">Load<select id="e_load">${Object.entries(C.LOADS).map(([k, l]) => `<option value="${k}" ${k === (e.load || C.inferLoad(e.name, e.type)) ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label class="xs mut">Rest (s)<input id="e_rest" type="number" inputmode="numeric" placeholder="Default ${S.settings.rest}" value="${Number.isFinite(e.rest) ? e.rest : ''}"></label></div>
+        <div class="g2" style="margin-top:10px"><label class="xs mut">Pattern<select id="e_pat" onchange="G.exGuess(document.getElementById('e_name').value)">${patOpts(e)}</select></label>
+        <label class="xs mut">Counts as<select id="e_iso">${isoOpts(e)}</select></label></div>
+        <div class="xs dim" style="margin-top:6px">Pattern keeps the generator from doubling up a movement on one day. Isolation lifts give no half-set credit to other muscles (a fly isn't triceps work).</div>
         <div class="g2" style="margin-top:14px">${q.id ? '<button class="bad" onclick="G.exDel()">Delete</button>' : '<button onclick="G.closeModal()">Cancel</button>'}<button class="pri" onclick="G.exSave()">Save</button></div></div></div>`;
     }
     return '';
@@ -1232,9 +1266,19 @@
       const q = ui.modal, rest = parseInt($('#e_rest').value);
       const e = { name: $('#e_name').value.trim(), muscle: $('#e_mu').value, type: $('#e_type').value, min: +$('#e_min').value || 1, max: +$('#e_max').value || 1, inc: +$('#e_inc').value || 5, load: $('#e_load').value };
       if (rest > 0) e.rest = rest; else if (q.id) delete EX[q.id].rest;
+      const pat = $('#e_pat').value, iso = $('#e_iso').value;
+      if (pat) e.pat = pat; else if (q.id) delete EX[q.id].pat;
+      if (iso) e.iso = iso === 'i'; else if (q.id) delete EX[q.id].iso;
       if (!e.name) { toast('Name required'); return; } if (e.min > e.max) { toast('Min reps must be ≤ max'); return; }
       if (q.id) Object.assign(EX[q.id], e); else S.exercises.push(Object.assign(e, { id: 'u' + C.uid() }));
       save(); reindex(); ui.modal = q.back || null; if (q.back) q.back.q = e.name; render();
+    },
+    /** live "Auto: …" labels while the name is typed */
+    exGuess(name) {
+      const ps = $('#e_pat'), is = $('#e_iso'); if (!ps || !is) return;
+      const g = C.guessPattern(name), pat = ps.value || undefined;
+      ps.options[0].text = 'Auto: ' + (g ? patLbl(g) : 'own pattern');
+      is.options[0].text = 'Auto: ' + (C.isIso({ name, pat, id: 'x' }) ? 'Isolation' : 'Compound');
     },
     exDel() {
       const id = ui.modal.id; if (S.sessions.some(s => s.items.some(i => i.exId === id)) && !confirm('This exercise has logged history. Delete it anyway? (History rows will show "?")')) return;

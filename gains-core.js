@@ -506,7 +506,7 @@ Ab Wheel|Abs|8-15|5`.trim().split('\n');
     'Biceps': [['Back', 0.5]],
     'Rear Delts': [['Back', 0.5]],
     'Traps': [['Back', 0.25]],
-    'Forearms': [['Back', 0.25], ['Biceps', 0.25]],
+    'Forearms': [['Back', 0.25], ['Biceps', 0.25, 'all']],   // curls do load the forearms: every biceps set counts
     'Glutes': [['Quads', 0.5], ['Hamstrings', 0.5]],
   };
   const MAX_PRIO = 3;                 // Priority muscles per mesocycle
@@ -523,14 +523,15 @@ Ab Wheel|Abs|8-15|5`.trim().split('\n');
     const v = VOL[muscle]; if (!v) return prio === 'P' ? 12 : prio === 'M' ? 4 : 8;
     return prio === 'P' ? v.p : prio === 'M' ? v.m : v.n;
   }
-  /** sets a muscle gets from other muscles' direct sets: {muscle: sets} -> number */
-  function indirectSets(muscle, direct) {
-    return (OVERLAP[muscle] || []).reduce((a, [d, f]) => a + f * ((direct && direct[d]) || 0), 0);
+  /** sets a muscle gets from other muscles' sets. direct: {muscle: sets}; comp: {muscle: compound sets}
+   * (only compound sets give credit; without comp every donor set is treated as compound) */
+  function indirectSets(muscle, direct, comp) {
+    return (OVERLAP[muscle] || []).reduce((a, [d, f, all]) => a + f * (((all || !comp ? direct : comp) || {})[d] || 0), 0);
   }
   /** direct weekly sets needed once donor sets are credited */
-  function directTarget(muscle, prio, direct) {
+  function directTarget(muscle, prio, direct, comp) {
     const eff = weeklyTarget(muscle, prio), floor = Math.ceil(eff * (DIRECT_FLOOR[prio] || 0));
-    const d = Math.max(floor, Math.round(eff - indirectSets(muscle, direct)));
+    const d = Math.max(floor, Math.round(eff - indirectSets(muscle, direct, comp)));
     return d === 1 ? (prio === 'M' ? 0 : 2) : d;      // a lone weekly set isn't worth a slot
   }
   /** per-session direct cap; Priority muscles get two more sets */
@@ -544,10 +545,10 @@ Ab Wheel|Abs|8-15|5`.trim().split('\n');
     return out;
   }
   /** direct + indirect sets per muscle */
-  function effectiveVolume(direct) {
+  function effectiveVolume(direct, comp) {
     const out = {};
     for (const mu of new Set([...DAY_ORDER, ...Object.keys(direct || {})])) {
-      const v = ((direct && direct[mu]) || 0) + indirectSets(mu, direct);
+      const v = ((direct && direct[mu]) || 0) + indirectSets(mu, direct, comp);
       if (v) out[mu] = Math.round(v * 2) / 2;
     }
     return out;
@@ -580,7 +581,7 @@ Ab Wheel|Abs|8-15|5`.trim().split('\n');
     return best || idxs.slice(0, f);
   }
   /** -> {names:[], load:[{muscle:sets}], targets:{muscle:direct}} */
-  function buildSplit(days, prio, type, free) {
+  function buildSplit(days, prio, type, free, share) {
     const n = Math.max(1, Math.min(7, days)); let dayMuscles, names;
     if (type === 'freestyle') {
       dayMuscles = (free || []).slice(0, n).map(a => [...new Set((a || []).filter(Boolean))]);
@@ -603,7 +604,8 @@ Ab Wheel|Abs|8-15|5`.trim().split('\n');
     for (const mu of DAY_ORDER.concat([...present].filter(m => DAY_ORDER.indexOf(m) < 0))) {
       if (!present.has(mu)) continue;
       const idxs = dayMuscles.map((a, i) => a.indexOf(mu) >= 0 ? i : -1).filter(i => i >= 0);
-      const wk = directTarget(mu, P(mu), planned); if (!idxs.length || wk <= 0) continue;
+      const comp = {}; for (const k in planned) comp[k] = planned[k] * (share && share[k] != null ? share[k] : 1);
+      const wk = directTarget(mu, P(mu), planned, comp); if (!idxs.length || wk <= 0) continue;
       const v = { freq: 3, ...VOL[mu], cap: sessionCap(mu, P(mu)) };
       let f = Math.max(1, Math.ceil(wk / 6));                  // ~6 sets a session, so a muscle lands on fewer days
       // anchors (chest/back up top, quads/hams below) go on every eligible day they can recover from, so no
@@ -642,8 +644,8 @@ Ab Wheel|Abs|8-15|5`.trim().split('\n');
     [/row/i, 'row'],
     [/^deadlift/i, 'deadlift'],
     [/incline.*(press|bench)/i, 'incline'],
-    [/fly|pec deck/i, 'fly'],
-    [/close grip|triceps dip|assisted dip/i, 'tripress'],
+    [/fly|pec deck|crossover/i, 'fly'],
+    [/close grip|triceps dip|assisted dip|jm press/i, 'tripress'],
     [/bench press|chest press|chest dip|push ?up/i, 'flat'],
     [/lateral raise/i, 'lateral'],
     [/overhead press|shoulder press/i, 'ohp'],
@@ -654,7 +656,7 @@ Ab Wheel|Abs|8-15|5`.trim().split('\n');
     [/incline.*curl/i, 'inclinecurl'],
     [/wrist curl/i, 'wrist'],
     [/reverse curl/i, 'revcurl'],
-    [/leg curl/i, 'legcurl'],
+    [/leg curl|nordic|glute.?ham/i, 'legcurl'],
     [/curl/i, 'curl'],
     [/pushdown/i, 'pushdown'],
     [/overhead triceps|triceps extension/i, 'ohext'],
@@ -674,10 +676,34 @@ Ab Wheel|Abs|8-15|5`.trim().split('\n');
     [/crunch|sit ?up/i, 'crunch'],
     [/ab wheel|rollout/i, 'rollout'],
   ];
-  function patternOf(ex) {
-    const n = String((ex && ex.name) || '');
+  /** guess from the name only (what the editor pre-fills) */
+  function guessPattern(name) {
+    const n = String(name || '');
     for (const [re, p] of PATTERNS) if (re.test(n)) return p;
-    return 'x:' + ((ex && ex.id) || n);
+    return '';
+  }
+  /** ex.pat (set in the exercise editor) wins over the name guess; no match = its own pattern */
+  function patternOf(ex) {
+    return (ex && ex.pat) || guessPattern(ex && ex.name) || 'x:' + ((ex && ex.id) || (ex && ex.name) || '');
+  }
+  /* Labels for the editor's Pattern picker, grouped by the muscle they usually train. */
+  const PATTERN_LABELS = {
+    flat: 'Flat press', incline: 'Incline press', fly: 'Fly', vpull: 'Vertical pull', row: 'Row', pullover: 'Pullover / straight-arm',
+    deadlift: 'Deadlift', shrug: 'Shrug', lateral: 'Lateral raise', ohp: 'Overhead press', reardelt: 'Rear delt / face pull',
+    curl: 'Curl', inclinecurl: 'Incline curl', hammer: 'Hammer curl', preacher: 'Preacher curl', pushdown: 'Pushdown',
+    ohext: 'Overhead extension', skull: 'Skullcrusher', tripress: 'Close-grip press / dip', wrist: 'Wrist curl', revcurl: 'Reverse curl',
+    squat: 'Squat', machsquat: 'Machine squat / leg press', lunge: 'Lunge / split squat', legext: 'Leg extension', hinge: 'Hinge (RDL)',
+    legcurl: 'Leg curl', thrust: 'Hip thrust / bridge', abduct: 'Abduction', kickback: 'Kickback', backext: 'Back extension',
+    calf: 'Calf raise', seatcalf: 'Seated calf raise', crunch: 'Crunch', legraise: 'Leg raise', rollout: 'Rollout',
+  };
+  /* Single-joint patterns. They train their own muscle fully but give no compound credit to another
+     muscle (a fly isn't triceps work; a leg extension isn't glute work), and never lead a big muscle's day. */
+  const ISO_PATTERNS = new Set(['fly', 'pullover', 'shrug', 'lateral', 'reardelt', 'curl', 'inclinecurl', 'hammer', 'preacher', 'pushdown',
+    'ohext', 'skull', 'wrist', 'revcurl', 'legext', 'legcurl', 'abduct', 'kickback', 'calf', 'seatcalf', 'crunch', 'legraise']);
+  /** ex.iso (editor checkbox) wins; otherwise from the pattern. Unknown custom lifts count as compound. */
+  function isIso(ex) {
+    if (ex && typeof ex.iso === 'boolean') return ex.iso;
+    return ISO_PATTERNS.has(patternOf(ex));
   }
   /* Lifts the generator doesn't hand out on its own (still in the library, and kept if you used them
      last meso): conventional deadlifts are a lot of fatigue per hypertrophy set. */
@@ -698,23 +724,24 @@ Ab Wheel|Abs|8-15|5`.trim().split('\n');
     });
     return out.length ? out : list.slice();
   }
-  // isolation patterns that shouldn't be a muscle's only lift of the day when a compound is available
-  const ACCESSORY = new Set(['pullover', 'fly', 'legext', 'kickback', 'abduct']);
+  // muscles whose first lift of the day must be a compound when one is available (arms, delts, calves:
+  // the isolation IS the main lift)
+  const LEAD_COMPOUND = new Set(['Chest', 'Back', 'Quads', 'Glutes']);   // hamstrings: a leg curl is a fine main lift
   function lexLess(a, b) { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false; }
   /** pick k distinct lifts for one muscle on one day: new pattern today first, then patterns this
    * muscle hasn't had this week, then lifts it hasn't had, then preferred / library order */
-  function pickLifts(cands, k, dayPat, weekPat, weekEx) {
-    const picked = [];
+  function pickLifts(cands, k, dayPat, weekPat, weekEx, mu) {
+    const picked = [], lead = LEAD_COMPOUND.has(mu) && cands.some(e => !isIso(e)), dk = (p) => mu + '|' + p;
     for (let s = 0; s < k; s++) {
       let best = null, bestKey = null;
       cands.forEach((e, i) => {
         if (picked.includes(e)) return;
         const p = patternOf(e);
-        const key = [dayPat.has(p) ? 1 : 0, !picked.length && ACCESSORY.has(p) ? 1 : 0, weekPat[p] || 0, weekEx[e.id] || 0, i];
+        const key = [dayPat.has(dk(p)) ? 1 : 0, lead && !picked.length && isIso(e) ? 1 : 0, weekPat[p] || 0, weekEx[e.id] || 0, i];
         if (!bestKey || lexLess(key, bestKey)) { best = e; bestKey = key; }
       });
       if (!best || (bestKey[0] && picked.length)) break;   // ran out of distinct patterns: fewer, bigger slots
-      picked.push(best); dayPat.add(patternOf(best));
+      picked.push(best); dayPat.add(dk(patternOf(best)));
       weekPat[patternOf(best)] = (weekPat[patternOf(best)] || 0) + 1; weekEx[best.id] = (weekEx[best.id] || 0) + 1;
     }
     return picked;
@@ -730,8 +757,18 @@ Ab Wheel|Abs|8-15|5`.trim().split('\n');
   }
   /** Build full day plans. exercises in library order (compound first per muscle).
    * prefer: Set of exIds used last meso. ranges: {exId:{min,max}} from last meso. */
+  /* Two passes: credit depends on how many donor sets end up compound, which isn't known until lifts
+     are picked. Pass 1 assumes all compound; pass 2 re-splits with the real compound share, so a fly
+     or leg curl in the plan earns triceps / glutes a little more direct work. */
   function generatePlan(o) {
-    const { names, load } = buildSplit(o.days, o.prio, o.type, o.free);
+    const first = generateOnce(o);
+    const exById = {}; for (const e of o.exercises) exById[e.id] = e;
+    const dir = planVolume(first, exById), comp = planVolume(first, exById, e => !isIso(e)), share = {};
+    for (const mu in dir) share[mu] = dir[mu] ? (comp[mu] || 0) / dir[mu] : 1;
+    return Object.values(share).every(v => v === 1) ? first : generateOnce(o, share);
+  }
+  function generateOnce(o, share) {
+    const { names, load } = buildSplit(o.days, o.prio, o.type, o.free, share);
     const byMuscle = {};
     for (const e of o.exercises) (byMuscle[e.muscle] || (byMuscle[e.muscle] = [])).push(e);
     for (const mu in byMuscle) {
@@ -748,7 +785,7 @@ Ab Wheel|Abs|8-15|5`.trim().split('\n');
           const cands = byMuscle[mu] || []; if (!cands.length) return [];
           const wp = weekPat[mu] || (weekPat[mu] = {});
           const want = chunkSets(l[mu], cands.length).length;
-          const lifts = pickLifts(cands, want, dayPat, wp, weekEx);
+          const lifts = pickLifts(cands, want, dayPat, wp, weekEx, mu);
           return chunkSets(l[mu], lifts.length).map((sets, k) => {
             const ex = lifts[k], rg = (o.ranges && o.ranges[ex.id]) || ex;
             return { exId: ex.id, sets, min: rg.min, max: rg.max };
@@ -763,10 +800,12 @@ Ab Wheel|Abs|8-15|5`.trim().split('\n');
     return DAY_ORDER.filter(m => !picked.has(m));
   }
   /** weekly sets per muscle implied by a set of days */
-  function planVolume(days, exById) {
+  /** filter(ex): count only matching lifts (e.g. compound ones for credit) */
+  function planVolume(days, exById, filter) {
     const out = {};
     for (const d of days) for (const it of d.items) {
-      const mu = exById[it.exId] && exById[it.exId].muscle; if (mu) out[mu] = (out[mu] || 0) + (+it.sets || 0);
+      const ex = exById[it.exId]; if (!ex || (filter && !filter(ex))) continue;
+      const mu = ex.muscle; if (mu) out[mu] = (out[mu] || 0) + (+it.sets || 0);
     }
     return out;
   }
@@ -775,12 +814,13 @@ Ab Wheel|Abs|8-15|5`.trim().split('\n');
   /** o: {mode, bw} — mode from the exercise's load type, bw = bodyweight at the time */
   const bestE1 = (sets, o) => Math.max(0, ...sets.filter(s => s.done && isWork(s)).map(s => e1rm(o ? effW(s.w, o.mode, o.bw) : s.w, s.r)));
 
-  function hardSetsByMuscle(sessions, exById, filter) {
+  function hardSetsByMuscle(sessions, exById, filter, exFilter) {
     const out = {};
     for (const s of sessions) {
       if (filter && !filter(s)) continue;
       for (const it of s.items) {
-        const m = exById[it.exId] && exById[it.exId].muscle; if (!m) continue;
+        const ex = exById[it.exId]; if (!ex || (exFilter && !exFilter(ex))) continue;
+        const m = ex.muscle; if (!m) continue;
         const c = it.sets.filter(x => x.done && isHard(x)).length;
         out[m] = (out[m] || 0) + c;
       }
@@ -865,6 +905,6 @@ Ab Wheel|Abs|8-15|5`.trim().split('\n');
     return rows.join('\n') + '\n';
   }
 
-  const api = { patternOf, genCandidates, ANCHORS, LOADS, inferLoad, effW, fromEff, SET_TYPES, isWork, isHard, SEED_V, SEED_ADDED, WARMUP_SCHEMES, warmups, FB_Q, fbComplete, volumeDelta, distributeSets, weeklyCeiling, addRoom, sessionCap, SESSION_MAX, MAX_PRIO, OVERLAP, indirectSets, directTarget, directTargets, effectiveVolume, nextPrio, prioCount, clamp, TYPES, inferType, MUSCLES, VOL, UPPER, LOWER, DAY_ORDER, weeklyTarget, buildSplit, chunkSets, generatePlan, planVolume, missingMuscles, TEMPLATES, PROGRAMS, WORKOUTS, estMinutes, resolveItem, perfSummary, wowCompare, e1Trend, weightFor, uid, seedExercises, e1rm, roundTo, bump, isDeload, rirFor, plannedSets, suggest, recommend, REC_WEIGHTS, bestE1, hardSetsByMuscle, exerciseSeries, muscleIndex, stalled, toCSV, CSV_COLS, fmtDate, fmtDur, WEEK };
+  const api = { patternOf, guessPattern, PATTERN_LABELS, ISO_PATTERNS, isIso, genCandidates, ANCHORS, LOADS, inferLoad, effW, fromEff, SET_TYPES, isWork, isHard, SEED_V, SEED_ADDED, WARMUP_SCHEMES, warmups, FB_Q, fbComplete, volumeDelta, distributeSets, weeklyCeiling, addRoom, sessionCap, SESSION_MAX, MAX_PRIO, OVERLAP, indirectSets, directTarget, directTargets, effectiveVolume, nextPrio, prioCount, clamp, TYPES, inferType, MUSCLES, VOL, UPPER, LOWER, DAY_ORDER, weeklyTarget, buildSplit, chunkSets, generatePlan, planVolume, missingMuscles, TEMPLATES, PROGRAMS, WORKOUTS, estMinutes, resolveItem, perfSummary, wowCompare, e1Trend, weightFor, uid, seedExercises, e1rm, roundTo, bump, isDeload, rirFor, plannedSets, suggest, recommend, REC_WEIGHTS, bestE1, hardSetsByMuscle, exerciseSeries, muscleIndex, stalled, toCSV, CSV_COLS, fmtDate, fmtDur, WEEK };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.GCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

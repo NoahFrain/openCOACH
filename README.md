@@ -118,9 +118,10 @@ macros: {
 Within a day, priority muscles come first, and a muscle's exercises sit together.
 
 **Exercise choice.** Every lift maps to a movement pattern (`patternOf`: vertical pull, row, flat press, incline press, fly, lateral raise, overhead press, squat, machine squat, lunge, hinge, leg curl, hip thrust, …; custom lifts are their own pattern).
-- No two lifts of one pattern on the same day (no barbell squat + Smith squat, no two lateral raises).
+- No two lifts of one pattern for the same muscle on the same day (no barbell squat + Smith squat, no two lateral raises). The check is per muscle, so a Nordic curl for hamstrings never blocks a biceps curl.
 - Across the week a muscle rotates patterns before repeating one, so hamstrings get a hinge **and** a curl and back gets a vertical pull **and** a row.
-- An isolation pattern (fly, pullover, leg extension, kickback, abduction) never leads a muscle's day when a compound is available.
+- For chest, back, quads and glutes, an isolation lift never leads the muscle's day when a compound is available. Hamstrings can lead with a leg curl; arms, delts and calves lead with whatever fits.
+- **Exercise editor → Pattern / Counts as.** Both default to *Auto* (guessed from the name: `guessPattern`, `ISO_PATTERNS`); set them for custom lifts the name doesn't explain. `ex.pat` and `ex.iso` override the guess everywhere: generator, credit, Progress. A name with no match is its own pattern and counts as compound.
 - Anchors (chest, back, quads, hamstrings) go on every eligible day they can recover from, so no upper day is push-only or pull-only.
 - Assisted variants are dropped when the bodyweight version is on offer, unless you used the assisted one last meso (then the bodyweight one is dropped). Conventional deadlifts aren't auto-programmed.
 
@@ -135,6 +136,10 @@ Targets are **effective weekly sets**: direct sets plus half of each set from a 
 | Traps | Back × 0.25 |
 | Forearms | Back × 0.25, Biceps × 0.25 |
 | Glutes | Quads × 0.5, Hamstrings × 0.5 |
+
+**Only compound sets give credit.** A donor set counts toward another muscle only if the lift is compound (`isIso` false): presses credit triceps, rows and pulldowns credit biceps and rear delts, squats, lunges and hinges credit glutes. Flyes, pullovers, leg extensions and leg curls give none. The one exception is Forearms ← Biceps, where every curl counts. `indirectSets(muscle, direct, comp)` takes the compound-set map; without it every donor set counts (old behaviour).
+
+Because credit depends on which lifts get picked, `generatePlan` runs twice: pass 1 assumes every donor set is compound, then pass 2 re-splits using the real compound share per donor, so a plan with flyes or leg curls gets a little more direct triceps or glute work. Wizard step 2 previews the generator itself, so its numbers match step 4 (to within the split's per-session caps).
 
 | Priority | Effective weekly sets |
 |---|---|
@@ -222,6 +227,7 @@ If the workout slot has its own history, double progression prefills the weights
 - The screen stays awake during a session.
 - Consecutive movements for the same muscle share one card, labelled on its top border.
 - Swapping an exercise mid-workout asks whether the swap is permanent or for this session only.
+- **Progress → Sets this week:** direct sets logged vs. planned, plus `+n` compound credit logged that week. Muscles with no direct work (often Glutes, Forearms) get a *via compounds* row.
 - **Workout summary** on Finish: duration, hard sets, volume (load moved × reps), and PR count (best estimated 1RM beating every earlier session of that lift; first sessions are baselines). Per muscle: sets, average e1RM change vs. last time, and the set change next week from feedback. Per lift: top set, e1RM, change vs. last time and next week's prescription. Finishing with unchecked sets asks in a sheet first.
 
 **Set types.** Tap a set's number:
