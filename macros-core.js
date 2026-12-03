@@ -566,6 +566,22 @@ Protein Bar (Standard)|Snacks|1 bar (60g)|60|333|33.3|36.7|11.7|13.3|333|200|150
     const w = norm(m => (pct || {})[m]);
     return meals.map((meal, i) => ({ meal, share: w[i], kcal: round0((+plan.kcal || 0) * w[i]), p: round0((+plan.p || 0) * w[i]), c: round0((+plan.c || 0) * w[i]), f: round0((+plan.f || 0) * w[i]), sp: { p: w[i], c: w[i], f: w[i] } }));
   }
+  /** Re-split the day around meals marked complete. mt: mealTargets() output; done[i]: logged totals
+   *  {kcal,p,c,f} for a completed meal, else null. What's left of the day (never below 0) goes to the
+   *  open meals in proportion to their original targets, per macro, so the split's shape is kept.
+   *  Completed meals come back with their logged totals and done: true. */
+  function openMealTargets(mt, done, plan) {
+    if (!mt || !mt.length || !done || !done.some(Boolean)) return mt;
+    const K = ['kcal', 'p', 'c', 'f'], open = mt.filter((_, i) => !done[i]);
+    const left = {}; K.forEach(k => { left[k] = Math.max(0, (+(plan && plan[k]) || 0) - done.reduce((a, d) => a + (d ? +d[k] || 0 : 0), 0)); });
+    const base = {}; K.forEach(k => { base[k] = open.reduce((a, t) => a + (+t[k] || 0), 0); });
+    return mt.map((t, i) => {
+      if (done[i]) return Object.assign({}, t, { kcal: round0(done[i].kcal), p: round0(done[i].p), c: round0(done[i].c), f: round0(done[i].f), done: true });
+      const o = Object.assign({}, t);
+      K.forEach(k => { o[k] = base[k] > 0 ? round0(left[k] * (+t[k] || 0) / base[k]) : round0(left[k] / open.length); });
+      return o;
+    });
+  }
   /** Grams of each food that best hit a meal's P/C/F target, measured in kcal of error
    *  (non-negative least squares by coordinate descent). foods: per-100 g objects.
    *  opts.fixed[i]: grams locked by the user (kept as is and subtracted from the target).
@@ -828,7 +844,7 @@ Protein Bar (Standard)|Snacks|1 bar (60g)|60|333|33.3|36.7|11.7|13.3|333|200|150
     barcodeKey, sameBarcode, upcEtoA, barcodeCandidates,
     navyBodyFat, bodyComp, latestBodyFat, wizardPlan, initialTDEE, trendWeights, estimateExpenditure,
     buildPlan, dayTargets, weeklyCheckIn, recordPlan, planAt,
-    MAX_MEALS, mealList, defaultMealFor, mealTargets, solveGrams, foodRole, suggestFoods, diaryToCSV, biometricsToCSV, parseOFFProduct, parseUSDAFood, parseScanPayload,
+    MAX_MEALS, mealList, defaultMealFor, mealTargets, openMealTargets, solveGrams, foodRole, suggestFoods, diaryToCSV, biometricsToCSV, parseOFFProduct, parseUSDAFood, parseScanPayload,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.MCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);
