@@ -944,6 +944,7 @@
       const src = m.src || 'local';
       let body = `<div class="row" style="margin-bottom:10px"><b class="sp" style="font-size:17px">Add to ${esc(m.meal)}</b><button class="sm" onclick="M.openScan(${js(m.meal)})">${ICONS.scan} Scan</button><button class="sm ghost" onclick="M.closeModal()">Close</button></div>
         <div class="seg"><button class="${sub === 'foods' ? 'on' : ''}" onclick="M.addSub('foods')">Foods</button><button class="${sub === 'meals' ? 'on' : ''}" onclick="M.addSub('meals')">Saved Meals</button><button class="${sub === 'quick' ? 'on' : ''}" onclick="M.addSub('quick')">Quick Add</button></div>`;
+      if (sub === 'foods' && m.review && selOf().length) return `<div class="modal" onclick="if(event.target===this)M.closeModal()"><div class="sheet">${selReviewHTML()}</div></div>`;
       if (sub === 'foods') {
         if (m.picked && !FOOD[m.picked]) {
           body += `<div class="card notice sm">This food no longer exists in your library and the entry has no saved nutrition.</div>
@@ -974,11 +975,13 @@
               <input id="fq" placeholder="${src === 'local' ? 'Search local foods…' : 'Search ' + (src === 'off' ? 'Open Food Facts' : 'USDA FDC') + '…'}" value="${esc(m.q || '')}" oninput="M.fq(this.value)" onkeydown="if(event.key==='Enter'&&'${src}'!=='local')M.runOnlineSearch()">
               ${src === 'local' ? `<button class="sm" onclick="M.openFoodEdit(null,true)">＋</button>` : `<button class="pri sm" onclick="M.runOnlineSearch()">Search</button>`}
             </div>`;
+          if (!m.editId && !selOf().length) body += `<div class="xs dim" style="margin:-2px 2px 8px">Tap <b class="msel-hint">+</b> to pick several foods and log them together.</div>`;
           if (src === 'local') {
             body += `<div class="chips" style="margin-bottom:8px">${C.CATS.map(c => `<button class="chip ${m.cat === c ? 'sel' : ''}" onclick="M.fcat('${c}')">${c}</button>`).join('')}</div><div id="fl">${foodPickList()}</div>`;
           } else {
             body += `<div id="fl">${onlinePickList()}</div>`;
           }
+          body += `<div id="msel_wrap">${selBarHTML()}</div>`;
         }
       } else if (sub === 'meals') {
         body += S.recipes.length ? S.recipes.map(rc => {
@@ -1139,8 +1142,50 @@
   }
 
   function foodRow(f) {
-    const n = C.foodNutrients(f, f.srvG);
-    return `<div class="li" onclick="M.pickFood('${f.id}')"><div class="sp"><div class="sm">${f.fav ? '<span class="fav">★</span> ' : ''}${esc(f.name)}</div><div class="xs mut num">${esc(f.srvLabel)} · P ${r0(n.p)} · C ${r0(n.c)} · F ${r0(n.f)}</div></div><b class="sm num">${r0(n.kcal)}</b></div>`;
+    const n = C.foodNutrients(f, f.srvG), m = ui.modal, multi = m && m.type === 'add' && !m.editId, on = multi && selIdx(f.id) >= 0;
+    return `<div class="li${on ? ' li-on' : ''}" data-fid="${f.id}" onclick="M.pickFood('${f.id}')"><div class="sp"><div class="sm">${f.fav ? '<span class="fav">★</span> ' : ''}${esc(f.name)}</div><div class="xs mut num">${esc(f.srvLabel)} · P ${r0(n.p)} · C ${r0(n.c)} · F ${r0(n.f)}</div></div><b class="sm num">${r0(n.kcal)}</b>${multi ? selBtn(on, `M.selToggle('${f.id}')`) : ''}</div>`;
+  }
+  // ---------- multi-select: tick several foods, set amounts on one screen, log them together ----------
+  const selOf = () => (ui.modal && ui.modal.sel) || [];
+  const selIdx = (id) => selOf().findIndex(x => x.id === id);
+  const selBtn = (on, act) => `<button class="msel${on ? ' on' : ''}" aria-label="${on ? 'Unselect' : 'Select'}" onclick="event.stopPropagation();${act}">${on ? '✓' : '+'}</button>`;
+  const selGrams = (x) => { const f = FOOD[x.id]; return f ? (x.unitMode === 'g' ? x.qty : x.qty * f.srvG) : 0; };
+  function selTotals() {
+    const t = { kcal: 0, p: 0, c: 0, f: 0 };
+    selOf().forEach(x => { const f = FOOD[x.id]; if (!f) return; const n = C.foodNutrients(f, selGrams(x)); t.kcal += n.kcal; t.p += n.p; t.c += n.c; t.f += n.f; });
+    return t;
+  }
+  const PLATE = ['on the plate', 'in the cart', 'lined up', 'ready to log'];
+  function selBarHTML() {
+    const sel = selOf(); if (!sel.length) return '';
+    const t = selTotals();
+    return `<div class="msel-bar"><div class="sp"><b class="sm num">${sel.length} food${sel.length === 1 ? '' : 's'} ${PLATE[(sel.length - 1) % PLATE.length]}</b><div class="xs mut num">${r0(t.kcal)} kcal · P ${r0(t.p)} · C ${r0(t.c)} · F ${r0(t.f)}</div></div>
+      <button class="sm ghost" onclick="M.selClear()">Clear</button><button class="pri sm" onclick="M.selReview()">Review ›</button></div>`;
+  }
+  function selReviewHTML() {
+    const m = ui.modal, sel = selOf(), t = selTotals();
+    let h = `<div class="row" style="margin-bottom:10px"><button class="sm ghost" style="padding-left:4px" onclick="M.selBack()">‹ Keep picking</button><span class="sp"></span><button class="sm ghost" onclick="M.closeModal()">Close</button></div>
+      <h1 style="font-size:20px;margin-bottom:10px">${sel.length} food${sel.length === 1 ? '' : 's'} for ${esc(m.meal)}</h1>`;
+    h += sel.map((x, k) => {
+      const f = FOOD[x.id]; if (!f) return '';
+      const n = C.foodNutrients(f, selGrams(x));
+      return `<div class="msel-row"><div class="row"><b class="sp sm">${esc(f.name)}</b><button class="ico ghost bad" aria-label="Remove" onclick="M.selRemove(${k})">✕</button></div>
+        <div class="row" style="gap:8px;margin-top:6px"><input type="number" step="any" inputmode="decimal" value="${x.qty}" style="width:84px" onfocus="Shell.fzIn(this)" onblur="Shell.fzOut(this)" oninput="M.selQty(${k},this.value)">
+        <select style="flex:1" onchange="M.selUnit(${k},this.value)"><option value="srv" ${x.unitMode !== 'g' ? 'selected' : ''}>× ${esc(f.srvLabel)}${String(f.srvLabel).includes(f.srvG + 'g') || String(f.srvLabel).includes(f.srvG + ' g') ? '' : ' (' + f.srvG + 'g)'}</option><option value="g" ${x.unitMode === 'g' ? 'selected' : ''}>grams</option></select></div>
+        <div class="xs mut num" id="msn_${k}" style="margin-top:6px">${selLine(n)}</div></div>`;
+    }).join('');
+    h += `<div class="g4" id="ms_tot" style="margin:12px 0">${selKpis(t)}</div>
+      <label class="xs mut">Log to<select onchange="M.setMeal(this.value);Shell.render()">${mealOpts(m.meal)}</select></label>
+      <button class="pri" style="width:100%;margin-top:12px" onclick="M.selCommit()">Add ${sel.length} food${sel.length === 1 ? '' : 's'} to ${esc(m.meal)}</button>`;
+    return h;
+  }
+  const selLine = (n) => `${r0(n.kcal)} kcal · P ${r1(n.p)} · C ${r1(n.c)} · F ${r1(n.f)}`;
+  const selKpis = (t) => `<div class="kpi"><div class="k-lbl">Kcal</div><div class="k-val">${r0(t.kcal)}</div></div><div class="kpi"><div class="k-lbl">Prot</div><div class="k-val" style="color:var(--p-col)">${r0(t.p)}g</div></div><div class="kpi"><div class="k-lbl">Carb</div><div class="k-val" style="color:var(--c-col)">${r0(t.c)}g</div></div><div class="kpi"><div class="k-lbl">Fat</div><div class="k-val" style="color:var(--f-col)">${r0(t.f)}g</div></div>`;
+  /** refresh one food row and the selection bar without re-rendering (keeps the keyboard and scroll) */
+  function selRefresh(id) {
+    const f = FOOD[id]; document.querySelectorAll(`#fl .li[data-fid="${id}"]`).forEach(el => { if (f) el.outerHTML = foodRow(f); });
+    const ol = document.querySelectorAll('#fl .li[data-oidx]'); ol.forEach(el => { const k = +el.dataset.oidx, o = ui.modal.online && ui.modal.online[k]; if (o) el.outerHTML = onlineRow(o, k); });
+    const b = $('#msel_wrap'); if (b) b.innerHTML = selBarHTML(); else render();
   }
   function foodPickList() {
     const m = ui.modal, q = (m.q || '').toLowerCase().trim();
@@ -1174,9 +1219,13 @@
     if (m.err) return `<div class="card notice sm" style="color:var(--warn)">${esc(m.err)}</div>`;
     const list = m.online || [];
     const note = m.note ? `<div class="card notice xs" style="color:var(--warn);margin-bottom:8px">${esc(m.note)}</div>` : '';
-    if (list.length && note) return note + list.map((f, idx) => `<div class="li" onclick="M.pickOnline(${idx})"><div class="sp"><div class="sm">${esc(f.name)}</div><div class="xs mut num">${f.kcal} kcal / 100g · P ${f.p} · C ${f.c} · F ${f.f}</div></div><span class="src-tag ${f.source === 'USDA' ? 'usda' : ''}">${esc(f.source)}</span></div>`).join('');
     if (!list.length) return `<div class="mut sm" style="padding:14px 0">Type a food name (e.g. "Fairlife milk", "avocado") and tap <b>Search</b>.</div>`;
-    return list.map((f, idx) => `<div class="li" onclick="M.pickOnline(${idx})"><div class="sp"><div class="sm">${esc(f.name)}</div><div class="xs mut num">${f.kcal} kcal / 100g · P ${f.p} · C ${f.c} · F ${f.f}</div></div><span class="src-tag ${f.source === 'USDA' ? 'usda' : ''}">${esc(f.source)}</span></div>`).join('');
+    return note + list.map(onlineRow).join('');
+  }
+  /** an online result; once picked or ticked it's cached locally, so selection is tracked by that local id */
+  function onlineRow(f, idx) {
+    const m = ui.modal, multi = m && m.type === 'add' && !m.editId, lid = m && m.olid && m.olid[idx], on = multi && !!lid && selIdx(lid) >= 0;
+    return `<div class="li${on ? ' li-on' : ''}" data-oidx="${idx}" onclick="M.pickOnline(${idx})"><div class="sp"><div class="sm">${esc(f.name)}</div><div class="xs mut num">${f.kcal} kcal / 100g · P ${f.p} · C ${f.c} · F ${f.f}</div></div><span class="src-tag ${f.source === 'USDA' ? 'usda' : ''}">${esc(f.source)}</span>${multi ? selBtn(on, `M.selOnline(${idx})`) : ''}</div>`;
   }
 
   // ---------- render (the shell draws the page; this module supplies its views) ----------
@@ -1366,7 +1415,8 @@
     // --- Scanner
     openScan(meal) {
       stopScanner();
-      ui.modal = { type: 'scan', meal: meal || defaultMeal(), qrText: '' };
+      const sel = ui.modal && ui.modal.type === 'add' && ui.modal.sel && ui.modal.sel.length ? ui.modal.sel : null;
+      ui.modal = { type: 'scan', meal: meal || defaultMeal(), qrText: '', sel };
       render();
       setTimeout(startScanner, 60);
     },
@@ -1383,26 +1433,28 @@
     },
     manualScan() { const v = ($('#scan_manual')?.value || '').trim(); if (v) M.handleScan(v); },
     async handleScan(raw) {
-      const meal = (ui.modal && ui.modal.meal) || defaultMeal();
+      const meal = (ui.modal && ui.modal.meal) || defaultMeal(), sel = (ui.modal && ui.modal.sel) || null;
+      // picking several: the scanned food joins the selection instead of opening on its own
+      const found = (food, msg) => {
+        if (sel) { if (!sel.some(x => x.id === food.id)) sel.push({ id: food.id, qty: 1, unitMode: 'srv' }); ui.modal = { type: 'add', meal, sub: 'foods', src: 'local', q: '', cat: '', sel }; toast('Added ' + food.name.slice(0, 28) + ' to your picks'); }
+        else { ui.modal = { type: 'add', meal, sub: 'foods', src: 'local', picked: food.id, qty: 1, unitMode: 'srv' }; toast(msg); }
+        render();
+      };
       const parsed = C.parseScanPayload(raw);
       if (parsed.kind === 'empty') { scanBusy = false; return; }
       stopScanner();
 
       if (parsed.kind === 'food') {
-        const saved = cacheOnlineFood(parsed.food);
-        ui.modal = { type: 'add', meal, sub: 'foods', src: 'local', picked: saved.id, qty: 1, unitMode: 'srv' };
-        toast('Imported food from QR'); render(); return;
+        found(cacheOnlineFood(parsed.food), 'Imported food from QR'); return;
       }
       if (parsed.kind === 'barcode') {
         if ($('#scan_status')) $('#scan_status').textContent = `Looking up ${parsed.code}…`;
         const hit = await lookupBarcodeAny(parsed.code);
-        if (hit && hit.food) {
-          ui.modal = { type: 'add', meal, sub: 'foods', src: 'local', picked: hit.food.id, qty: 1, unitMode: 'srv' };
-          toast(`Found in ${hit.from}`); render();
-        } else {
+        if (hit && hit.food) found(hit.food, `Found in ${hit.from}`);
+        else {
           const why = hit && hit.err ? `Couldn't look up ${parsed.code}: ${hit.err}` : `No match for barcode ${parsed.code}. Try searching by product name or add a custom food.`;
           toast(hit && hit.err ? 'Lookup failed' : `Barcode ${parsed.code} not found`);
-          ui.modal = { type: 'add', meal, sub: 'foods', src: 'off', q: parsed.code, online: [], err: why };
+          ui.modal = { type: 'add', meal, sub: 'foods', src: 'off', q: parsed.code, online: [], err: why, sel: sel || undefined };
           render();
         }
         return;
@@ -1422,14 +1474,14 @@
 
     // --- Add / Edit Food Entry
     openAdd(meal) { stopScanner(); ui.modal = { type: 'add', meal, sub: 'foods', src: 'local', q: '', cat: '', picked: null, qty: 1, unitMode: 'srv', online: [], loading: false, err: '' }; render(); },
-    addSub(s) { ui.modal.sub = s; ui.modal.picked = null; render(); },
+    addSub(s) { ui.modal.sub = s; ui.modal.picked = null; ui.modal.review = false; render(); },
     setAddSrc(src) { ui.modal.src = src; ui.modal.err = ''; ui.modal.online = []; render(); },
     fq(v) { ui.modal.q = v; if ((ui.modal.src || 'local') === 'local' && $('#fl')) $('#fl').innerHTML = foodPickList(); },
     fcat(c) { ui.modal.cat = ui.modal.cat === c ? '' : c; render(); },
     async runOnlineSearch() {
       const m = ui.modal; if (!m) return;
       const q = (m.q || '').trim(); if (!q) { toast('Enter a search term'); return; }
-      m.loading = true; m.err = ''; m.note = ''; m.online = []; render();
+      m.loading = true; m.err = ''; m.note = ''; m.online = []; m.olid = {}; render();
       try {
         m.online = m.src === 'usda' ? await searchUSDA(q) : await searchOFF(q);
         if (!m.online.length) m.err = 'No results found. Try a shorter or simpler search term.';
@@ -1444,11 +1496,47 @@
     },
     pickOnline(idx) {
       const f = ui.modal?.online?.[idx]; if (!f) return;
+      if (selOf().length && !ui.modal.editId) { M.selOnline(idx); return; }
       const saved = cacheOnlineFood(f);
       ui.modal.picked = saved.id; ui.modal.qty = 1; ui.modal.unitMode = 'srv';
       toast('Saved to local library'); render();
     },
-    pickFood(id) { ui.modal.picked = id; ui.modal.qty = 1; ui.modal.unitMode = 'srv'; render(); },
+    pickFood(id) {
+      // while picking several, a tap on the row ticks it instead of opening it
+      if (selOf().length && !ui.modal.editId) { M.selToggle(id); return; }
+      ui.modal.picked = id; ui.modal.qty = 1; ui.modal.unitMode = 'srv'; render();
+    },
+    selToggle(id) {
+      const m = ui.modal; if (!m || !FOOD[id]) return; m.sel = m.sel || [];
+      const k = selIdx(id); if (k >= 0) m.sel.splice(k, 1); else { m.sel.push({ id, qty: 1, unitMode: 'srv' }); if (window.Native) window.Native.tap(); }
+      selRefresh(id);
+    },
+    selOnline(idx) {
+      const f = ui.modal?.online?.[idx]; if (!f) return;
+      const m = ui.modal; m.olid = m.olid || {};
+      if (!m.olid[idx]) m.olid[idx] = cacheOnlineFood(f).id;
+      M.selToggle(m.olid[idx]);
+    },
+    selClear() { ui.modal.sel = []; ui.modal.review = false; render(); },
+    selReview() { if (!selOf().length) return; ui.modal.review = true; render(); const sh = document.querySelector('.sheet'); if (sh) sh.scrollTop = 0; },
+    selBack() { ui.modal.review = false; render(); },
+    selRemove(k) { ui.modal.sel.splice(k, 1); if (!ui.modal.sel.length) ui.modal.review = false; render(); },
+    selQty(k, v) {
+      const x = selOf()[k], f = x && FOOD[x.id]; if (!f) return;
+      x.qty = Math.max(0, parseFloat(v) || 0);
+      const el = $('#msn_' + k); if (el) el.textContent = selLine(C.foodNutrients(f, selGrams(x)));
+      const tt = $('#ms_tot'); if (tt) tt.innerHTML = selKpis(selTotals());
+    },
+    selUnit(k, u) {
+      const x = selOf()[k], f = x && FOOD[x.id]; if (!f || x.unitMode === u) return;
+      x.qty = u === 'g' ? r0(x.qty * f.srvG) : r1(x.qty / Math.max(1, f.srvG)); x.unitMode = u; render();
+    },
+    selCommit() {
+      const m = ui.modal, list = S.logs[ui.date] || (S.logs[ui.date] = []); let n = 0;
+      selOf().forEach(x => { const f = FOOD[x.id], g = selGrams(x); if (f && g > 0) { list.push({ id: C.uid(), meal: m.meal, foodId: f.id, grams: r1(g), snap: C.snapFood(f) }); n++; } });
+      if (!n) { toast('Enter an amount > 0'); return; }
+      save(); ui.modal = null; render(); toast(`Logged ${n} food${n === 1 ? '' : 's'} to ${m.meal}`);
+    },
     unpickFood() { ui.modal.picked = null; render(); },
     setQty(v) {
       ui.modal.qty = Math.max(0, parseFloat(v) || 0);

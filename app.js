@@ -4,7 +4,7 @@
 (function () {
   'use strict';
   const Shell = window.Shell, GAINS = window.GAINS, MACROS = window.MACROS, MC = window.MCore;
-  const BUILD = 'v1.8 · 2026-11-29';
+  const BUILD = 'v1.9 · 2026-12-03';
   const TUTORIAL_V = 1; // bump to re-show the tutorial to everyone after a major feature
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -20,7 +20,7 @@
     ['more', SVG('<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>'), 'More'],
   ];
   // sub-sections inside a tab, shown as a segmented control under the brand bar
-  const SUB = { train: [['train', 'Workout'], ['meso', 'Mesocycle'], ['prog', 'Progress']], food: [['log', 'Log'], ['meals', 'Planner'], ['plan', 'Plan & Coach']] };
+  const SUB = { train: [['train', 'Workout'], ['meso', 'Mesocycle'], ['tmpl', 'Templates'], ['prog', 'Progress']], food: [['log', 'Log'], ['meals', 'Planner'], ['plan', 'Plan & Coach']] };
   const modOf = (tab) => tab === 'train' ? GAINS : MACROS;
 
   const ui = { tab: 'today', modal: null, tipHidden: false, morePage: null };
