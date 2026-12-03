@@ -551,12 +551,20 @@ Protein Bar (Standard)|Snacks|1 bar (60g)|60|333|33.3|36.7|11.7|13.3|333|200|150
   }
   /** Daily targets split across meals. pct: { meal: share } (any scale; normalized). Empty, missing or
    *  all-zero shares split evenly; in a custom split a meal with no share gets 0. */
-  function mealTargets(plan, meals, pct) {
+  function mealTargets(plan, meals, pct, o) {
     if (!plan || !meals || !meals.length) return [];
-    const raw = meals.map(m => Math.max(0, +((pct || {})[m]) || 0));
-    const tot = raw.reduce((a, b) => a + b, 0);
-    const w = tot > 0 ? raw.map(x => x / tot) : meals.map(() => 1 / meals.length);
-    return meals.map((meal, i) => ({ meal, share: w[i], kcal: round0((+plan.kcal || 0) * w[i]), p: round0((+plan.p || 0) * w[i]), c: round0((+plan.c || 0) * w[i]), f: round0((+plan.f || 0) * w[i]) }));
+    // shares of one column: each meal's number over the column total; all blank = even
+    const norm = (get) => { const raw = meals.map(m => Math.max(0, +get(m) || 0)), tot = raw.reduce((a, b) => a + b, 0); return tot > 0 ? raw.map(x => x / tot) : meals.map(() => 1 / meals.length); };
+    if (o && o.mode === 'macro') {
+      // by macro: protein, carbs and fat are each spread on their own; a meal's calories follow its macros
+      const mp = o.mp || {}, cell = (k) => (m) => mp[m] && mp[m][k];
+      const wp = norm(cell('p')), wc = norm(cell('c')), wf = norm(cell('f'));
+      const P = +plan.p || 0, Cb = +plan.c || 0, F = +plan.f || 0;
+      const mk = meals.map((_, i) => 4 * P * wp[i] + 4 * Cb * wc[i] + 9 * F * wf[i]), mkTot = mk.reduce((a, b) => a + b, 0) || 1;
+      return meals.map((meal, i) => ({ meal, share: mk[i] / mkTot, kcal: round0((+plan.kcal || 0) * mk[i] / mkTot), p: round0(P * wp[i]), c: round0(Cb * wc[i]), f: round0(F * wf[i]), sp: { p: wp[i], c: wc[i], f: wf[i] } }));
+    }
+    const w = norm(m => (pct || {})[m]);
+    return meals.map((meal, i) => ({ meal, share: w[i], kcal: round0((+plan.kcal || 0) * w[i]), p: round0((+plan.p || 0) * w[i]), c: round0((+plan.c || 0) * w[i]), f: round0((+plan.f || 0) * w[i]), sp: { p: w[i], c: w[i], f: w[i] } }));
   }
   /** Grams of each food that best hit a meal's P/C/F target, measured in kcal of error
    *  (non-negative least squares by coordinate descent). foods: per-100 g objects.
