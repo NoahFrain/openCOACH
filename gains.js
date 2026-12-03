@@ -299,8 +299,8 @@
     if (S.active) return viewSession();
     const m = activeMeso();
     let h = brandBar() + '<h1>Train</h1>';
-    if (!m) return h + `<div class="card hero"><p style="margin-bottom:14px">No active mesocycle yet. Build a training block, start from a proven program, or just go lift something.</p><div class="g2"><button class="pri" onclick="G.newMeso()">Create mesocycle</button><button onclick="G.tkGo('prog')">Browse programs</button></div>
-      <button style="width:100%;margin-top:8px" onclick="G.qOpen()">${ICONS.bolt} Quick workout</button><button class="ghost sm" style="width:100%;margin-top:6px" onclick="Shell.go('more')">Restore a backup</button></div>`;
+    if (!m) return h + `<div class="card hero"><p style="margin-bottom:14px">No active mesocycle yet. Build a training block or start from a proven program. Just want to lift today? Quick workout lives on the Today tab.</p><div class="g2"><button class="pri" onclick="G.newMeso()">Create mesocycle</button><button onclick="G.tkGo('prog')">Browse programs</button></div>
+      <button class="ghost sm" style="width:100%;margin-top:8px" onclick="Shell.go('more')">Restore a backup</button></div>`;
     const dl = C.isDeload(m, m.week);
     const wkSessions = S.sessions.filter(s => s.mesoId === m.id && s.week === m.week);
     const doneDays = new Set(wkSessions.map(s => s.dayId));
@@ -316,7 +316,6 @@
     });
     if (doneDays.size >= m.days.length) h += m.week < m.weeks ? `<button class="pri" style="width:100%;margin-top:6px" onclick="G.nextWeek()">Advance to Week ${m.week + 1} →</button>` : `<button class="pri" style="width:100%;margin-top:6px" onclick="G.endMeso()">Complete &amp; archive mesocycle</button>`;
     else if (m.week < m.weeks) h += `<button class="ghost" style="width:100%;margin-top:4px" onclick="G.nextWeek()">Skip to Week ${m.week + 1}</button>`;
-    h += `<div class="card tap row qk" style="margin-top:16px" onclick="G.qOpen()"><span class="qk-ic">${ICONS.bolt}</span><div class="sp"><b>Quick workout</b><div class="xs mut" style="margin-top:2px">Off-plan session from a template or from scratch. Your block stays untouched.</div></div><span class="chev">›</span></div>`;
     return h;
   }
 
@@ -340,7 +339,7 @@
       else h += '<div class="mv-sep"></div>';
       lastI = i;
       const L = loadOf(ex), asst = L === 'assist';
-      h += `<div class="mv"><div class="row" style="align-items:flex-start"><button class="ex-hd sp" title="History and details" onclick="G.exInfo(${i})"><b style="font-size:15px">${esc(ex.name)}</b><span class="ex-chev" aria-hidden="true">›</span><span class="xs mut num" style="display:block;margin-top:3px">${it.min}–${it.max} reps${wowPill(it, i)}</span></button><button class="ico ghost" title="Swap exercise" onclick="G.swap(${i})">${ICONS.swap}</button><button class="ico ghost" title="More" aria-label="More options" onclick="G.more(${i})">${ICONS.more}</button></div>
+      h += `<div class="mv"><div class="row" style="align-items:flex-start"><button class="ex-hd sp" title="History and details" onclick="G.exInfo(${i})"><span class="ex-l1"><b class="ex-nm">${esc(ex.name)}</b><span class="ex-chev" aria-hidden="true">›</span></span><span class="xs mut num" style="display:block;margin-top:3px">${it.min}–${it.max} reps${wowPill(it, i)}</span></button><button class="ico ghost" title="Swap exercise" onclick="G.swap(${i})">${ICONS.swap}</button><button class="ico ghost" title="More" aria-label="More options" onclick="G.more(${i})">${ICONS.more}</button></div>
         <div style="height:8px"></div>
         <div class="lbl"><span>Set</span><span>${asst ? 'Assist' : L === 'bw' ? '+' + Shell.uW() : Shell.uW()}</span><span>Reps</span><span>RIR</span><span>Done</span></div>`;
       let wn = 0;
@@ -457,12 +456,13 @@
     const perDay = d.days.map(x => x.items.reduce((a, it) => a + (+it.sets || 0), 0));
     let h = brandBar()
       + (d.fromWiz && !d.editing ? `<div class="row" style="margin:2px 0 4px"><button class="sm ghost" style="padding-left:4px" onclick="G.wizStep('${d.fromWiz === 'freestyle' ? 'free' : 'split'}')">‹ Back</button><span class="sp"></span><span class="mut xs">Step 4 of 4</span></div>` : '')
-      + `<h1>${d.editing ? 'Edit mesocycle' : d.fromWiz ? 'Exercises' : 'New mesocycle'}</h1>`;
-    h += `<div class="card"><input value="${esc(d.name)}" placeholder="Mesocycle name" oninput="gui_d('name',this.value)">
+      + `<h1>${d.asTmpl ? (d.tmplId ? 'Edit program template' : 'New program template') : d.editing ? 'Edit mesocycle' : d.fromWiz ? 'Exercises' : 'New mesocycle'}</h1>`;
+    h += `<div class="card"><input value="${esc(d.name)}" placeholder="${d.asTmpl ? 'Program name' : 'Mesocycle name'}" oninput="gui_d('name',this.value)">
       <div class="g2" style="margin-top:10px"><label class="xs mut">Weeks<select onchange="gui_d('weeks',+this.value)">${[3, 4, 5, 6, 7, 8].map(n => `<option ${n === d.weeks ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
       <label class="xs mut">Deload final week<div class="row" style="min-height:44px;margin-top:4px"><input type="checkbox" ${d.deload ? 'checked' : ''} onchange="gui_d('deload',this.checked)"><span class="sm" style="color:var(--tx2)">Half volume</span></div></label></div></div>`;
-    if (d.fromTmpl) h += `<div class="card notice sm" style="padding:10px 13px">Loaded <b>${esc(d.fromTmpl)}</b>. Swap anything you like, then start it.</div>`;
-    else if (!d.editing && !d.fromWiz) h += `<div class="card"><label class="xs mut">Load template<select onchange="G.tmpl(this.value);this.selectedIndex=0"><option value="">Choose a program…</option>${S.programs.length ? `<optgroup label="Your programs">${S.programs.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</optgroup>` : ''}${[...new Set(C.PROGRAMS.map(p => p.group))].map(g => `<optgroup label="${esc(g)}">${C.PROGRAMS.filter(p => p.group === g).map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</optgroup>`).join('')}</select></label></div>`;
+    if (d.asTmpl) h += `<div class="card notice sm" style="padding:10px 13px">Building a <b>program template</b>. Saving files it under More → Libraries → Templates; nothing starts.</div>`;
+    if (d.fromTmpl && !d.asTmpl) h += `<div class="card notice sm" style="padding:10px 13px">Loaded <b>${esc(d.fromTmpl)}</b>. Swap anything you like, then start it.</div>`;
+    if (!d.editing && !d.fromWiz && !d.fromTmpl && !d.tmplId) h += `<div class="card"><label class="xs mut">${d.asTmpl ? 'Start from' : 'Load template'}<select onchange="G.tmpl(this.value);this.selectedIndex=0"><option value="">Choose a program…</option>${S.programs.length ? `<optgroup label="Your programs">${S.programs.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</optgroup>` : ''}${[...new Set(C.PROGRAMS.map(p => p.group))].map(g => `<optgroup label="${esc(g)}">${C.PROGRAMS.filter(p => p.group === g).map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</optgroup>`).join('')}</select></label></div>`;
     h += '<h2>Weekly sets</h2>';
     h += muscles.length ? `<div class="card">${muscles.slice().sort((x, y) => C.DAY_ORDER.indexOf(x) - C.DAY_ORDER.indexOf(y)).map(mu => {
       const p = d.prio[mu] || 'N', t = C.weeklyTarget(mu, p), v = vol[mu] || 0, off = v - t;
@@ -480,7 +480,8 @@
       });
       h += `<button class="sm" style="margin-top:10px" onclick="G.addEx(${di})">+ Exercise</button></div>`;
     });
-    h += `<button onclick="G.addDay()" style="width:100%">+ Add day</button><div class="g2" style="margin-top:12px"><button onclick="G.cancelDraft()">Cancel</button><button class="pri" onclick="G.saveDraft()">${d.editing ? 'Save changes' : 'Start mesocycle'}</button></div>
+    if (d.asTmpl) h += `<button onclick="G.addDay()" style="width:100%">+ Add day</button><div class="g2" style="margin-top:12px"><button onclick="G.cancelDraft()">Cancel</button><button class="pri" onclick="G.pTmplSave()">Save template</button></div>`;
+    else h += `<button onclick="G.addDay()" style="width:100%">+ Add day</button><div class="g2" style="margin-top:12px"><button onclick="G.cancelDraft()">Cancel</button><button class="pri" onclick="G.saveDraft()">${d.editing ? 'Save changes' : 'Start mesocycle'}</button></div>
       <button class="ghost sm" style="width:100%;margin-top:8px" onclick="G.pSaveAsk('draft')">Save as program template</button>`;
     return h;
   }
@@ -534,11 +535,11 @@
   }
 
   // --- templates tab: whole programs (mesocycles) and single workouts
-  function viewTmpl() {
+  /** More → Libraries → Templates (the page header comes from the shell) */
+  function templatesHTML() {
     if (ui.wdraft) return viewWDraft();
     const k = ui.tk === 'work' ? 'work' : 'prog';
-    let h = brandBar() + '<h1>Templates</h1>'
-      + `<div class="seg"><button class="${k === 'prog' ? 'on' : ''}" onclick="gui_set('tk','prog')">Programs</button><button class="${k === 'work' ? 'on' : ''}" onclick="gui_set('tk','work')">Workouts</button></div>`;
+    let h = `<div class="seg"><button class="${k === 'prog' ? 'on' : ''}" onclick="gui_set('tk','prog')">Programs</button><button class="${k === 'work' ? 'on' : ''}" onclick="gui_set('tk','work')">Workouts</button></div>`;
     const groups = (list) => [...new Set(list.map(t => t.group))];
     if (k === 'work') {
       h += `<div class="xs mut" style="margin:0 2px 12px">Single sessions you can run any time, outside your mesocycle. Each one progresses from the last time you ran it.</div>
@@ -547,7 +548,8 @@
       groups(C.WORKOUTS).forEach(g => { h += `<h2>${esc(g)}</h2>` + C.WORKOUTS.filter(t => t.group === g).map(wCard).join(''); });
       return h;
     }
-    h += `<div class="xs mut" style="margin:0 2px 12px">Complete training blocks. Load one into the builder, swap anything, then start it. Save your own from Mesocycle.</div>`;
+    h += `<div class="xs mut" style="margin:0 2px 12px">Complete training blocks. Load one into the builder, swap anything, then start it.</div>
+      <button style="width:100%;margin-bottom:4px" onclick="G.pNew()">+ New program template</button>`;
     if (S.programs.length) h += '<h2>Your programs</h2>' + S.programs.map(pCard).join('');
     groups(C.PROGRAMS).forEach(g => { h += `<h2>${esc(g)}</h2>` + C.PROGRAMS.filter(p => p.group === g).map(pCard).join(''); });
     return h;
@@ -561,7 +563,7 @@
   /** Single-workout template editor */
   function viewWDraft() {
     const w = ui.wdraft, sets = w.items.reduce((a, it) => a + (+it.sets || 0), 0);
-    let h = brandBar() + `<div class="row" style="margin:2px 0 4px"><button class="sm ghost" style="padding-left:4px" onclick="G.wdCancel()">‹ Templates</button></div><h1>${w.id ? 'Edit workout' : 'New workout'}</h1>`;
+    let h = `<h2 style="margin-top:4px">${w.id ? 'Edit workout' : 'New workout template'}</h2>`;
     h += `<div class="card"><input value="${esc(w.name)}" placeholder="Name (e.g. 30 min until the pool party)" maxlength="48" oninput="gui_wd('name',this.value)">
       <label class="xs mut" style="display:block;margin-top:10px">Rest between sets<select onchange="gui_wd('rest',this.value?+this.value:null)"><option value="">Each exercise's own (default ${mmss(S.settings.rest)})</option>${[30, 45, 60, 75, 90, 120, 150, 180].map(x => `<option value="${x}" ${w.rest === x ? 'selected' : ''}>${mmss(x)} for every set</option>`).join('')}</select></label>
       <div class="xs mut num" style="margin-top:10px">${w.items.length} exercises · ${sets} sets · ~${C.estMinutes(w.items, w.rest, (it) => restOf(EX[it.exId]))} min</div></div>`;
@@ -649,14 +651,18 @@
   function libraryHTML() {
     return `<div class="card"><button class="sm pri" onclick="G.exEdit(null)">+ New exercise</button><div style="margin-top:8px">${[...C.MUSCLES, 'Other'].map(mu => { const l = S.exercises.filter(e => e.muscle === mu); return l.length ? `<div class="xs dim" style="margin-top:14px;text-transform:uppercase;letter-spacing:.08em;font-weight:600">${mu}</div>` + l.map(e => `<div class="li" onclick="G.exEdit('${e.id}')"><span class="sp sm">${esc(e.name)}</span><span class="mut xs num">${esc(e.type || 'Other')}${e.load === 'bw' ? ' · BW+' : e.load === 'assist' ? ' · Assist' : ''} · ${e.min}–${e.max} · +${fw(e.inc)}${Number.isFinite(e.rest) ? ' · ' + mmss(e.rest) : ''}</span></div>`).join('') : ''; }).join('')}</div></div>`;
   }
-  /** Today-tab card: resume, next session this week, or set up a block */
+  /** Today-tab card: resume, next session this week, or set up a block. Every state but a workout in progress gets the quick-workout row. */
   function todayCard() {
+    const html = todayCardInner();
+    return S.active ? html : html.replace(/<\/div>$/, `<button class="qk-row" onclick="G.qOpen()"><span class="qk-ic">${ICONS.bolt}</span><span class="sp" style="text-align:left"><b class="sm">Quick workout</b><span class="xs mut" style="display:block;font-weight:400">From a template or build it as you go</span></span><span class="chev">›</span></button></div>`);
+  }
+  function todayCardInner() {
     if (S.active) {
       const a = S.active, done = a.items.reduce((c, it) => c + it.sets.filter(x => x.done && x.t !== 'W').length, 0), tot = a.items.reduce((c, it) => c + it.sets.filter(x => x.t !== 'W').length, 0);
       return `<div class="card hero"><div class="row"><div class="sp"><div class="xs mut" style="text-transform:uppercase;letter-spacing:.08em">Workout in progress</div><b style="font-size:17px">${esc(a.name)}</b><div class="xs mut num" style="margin-top:3px">${done}/${tot} sets · started ${tstr(a.start)}</div></div><button class="pri sm" onclick="G.go('train')">Resume</button></div></div>`;
     }
     const m = activeMeso();
-    if (!m) return `<div class="card"><div class="row"><div class="sp"><div class="xs mut" style="text-transform:uppercase;letter-spacing:.08em">Training</div><b>No active training block</b><div class="xs mut" style="margin-top:3px">Build a mesocycle to get weights and volume planned for you, or just get a quick one in.</div></div><div style="display:flex;flex-direction:column;gap:6px"><button class="pri sm" onclick="G.newMeso()">Create</button><button class="sm" onclick="G.go('train');G.qOpen()">Quick</button></div></div></div>`;
+    if (!m) return `<div class="card"><div class="row"><div class="sp"><div class="xs mut" style="text-transform:uppercase;letter-spacing:.08em">Training</div><b>No active training block</b><div class="xs mut" style="margin-top:3px">Build a mesocycle to get weights and volume planned for you.</div></div><button class="pri sm" onclick="G.newMeso()">Create</button></div></div>`;
     const doneDays = new Set(S.sessions.filter(s => s.mesoId === m.id && s.week === m.week).map(s => s.dayId));
     const next = m.days.find(d => !doneDays.has(d.id)), dl = C.isDeload(m, m.week);
     const todayDone = S.sessions.filter(s => C.fmtDate(s.start) === C.fmtDate(Date.now()));
@@ -725,7 +731,7 @@
       if (q.kind === 'prog') {
         b += daysOf(t).map(d => `<div class="card" style="margin:12px 0 0;padding:11px 14px"><div class="row" style="margin-bottom:4px"><b class="sp sm">${esc(d.name)}</b><span class="xs dim num">${setsOf(d.items)} sets</span></div>${list(itemRows(d.items))}</div>`).join('');
         b += `<button class="pri" style="width:100%;margin-top:14px" onclick="G.progUse('${esc(t.id)}')">Use this program</button>`
-          + (mine ? `<button class="ghost bad sm" style="width:100%;margin-top:6px" onclick="G.pDel('${esc(t.id)}')">Delete template</button>` : '');
+          + (mine ? `<div class="g2" style="margin-top:8px"><button onclick="G.pEdit('${esc(t.id)}')">Edit</button><button class="bad" onclick="G.pDel('${esc(t.id)}')">Delete</button></div>` : '');
       } else {
         b += `<div class="card" style="margin:12px 0 0;padding:6px 14px">${list(itemRows(t.items)).replace('border-top:1px solid var(--line)', 'border-top:0')}</div>`
           + `<button class="pri" style="width:100%;margin-top:14px" onclick="G.qStart('${esc(t.id)}')">Start workout</button>`
@@ -899,7 +905,7 @@
 
   // ---------- render (the shell draws the page; this module supplies its views) ----------
   function render() { Shell.render(); }
-  const VIEWS = { train: () => viewTrain(), meso: () => viewMeso(), tmpl: () => viewTmpl(), prog: () => viewProg() };
+  const VIEWS = { train: () => viewTrain(), meso: () => viewMeso(), prog: () => viewProg() };
   function setTab(t) { ui.tab = VIEWS[t] ? t : 'train'; Shell.focus('train'); }
 
   // ---------- actions ----------
@@ -1073,7 +1079,7 @@
       save(); render();
     },
     editMeso() { ui.draft = Object.assign(clone(activeMeso()), { editing: true }); render(); window.scrollTo(0, 0); },
-    cancelDraft() { ui.draft = null; ui.wiz = null; render(); },
+    cancelDraft() { const back = ui.draft && ui.draft.asTmpl; ui.draft = null; ui.wiz = null; if (back) { ui.tk = 'prog'; Shell.more('templates'); } else render(); },
     cyc(mu) { G.setPrio(ui.draft.prio, mu); },
     setPrio(prio, mu) {
       const was = prio[mu] || 'N', nx = C.nextPrio(prio, mu); prio[mu] = nx;
@@ -1083,7 +1089,7 @@
     tmpl(id) {
       const p = id && (findP(id) || C.PROGRAMS.find(x => x.name === id)); if (!p) return; const d = ui.draft;
       d.days = daysOf(p).map(x => ({ id: C.uid(), name: x.name, items: resolveItems(x.items) })).filter(x => x.items.length);
-      d.prio = clone(p.prio || {}); if (/^Meso \d+$/.test(d.name)) d.name = p.name;
+      d.prio = clone(p.prio || {}); if (!d.name || /^Meso \d+$/.test(d.name)) d.name = p.name;
       save(); render();
     },
     addDay() { ui.draft.days.push({ id: C.uid(), name: 'Day ' + (ui.draft.days.length + 1), items: [] }); render(); },
@@ -1168,13 +1174,32 @@
     sAdd() { ui.modal = { type: 'pick', mode: 'sadd', q: '', muscle: '' }; render(); },
     wowOpen(i) { ui.modal = { type: 'wow', i }; render(); },
     // --- templates tab
-    tkGo(k) { ui.wiz = null; ui.draft = null; ui.wdraft = null; ui.modal = null; ui.tk = k; setTab('tmpl'); render(); window.scrollTo(0, 0); },
+    tkGo(k) { ui.wiz = null; ui.draft = null; ui.wdraft = null; ui.modal = null; ui.tk = k; Shell.more('templates'); },
     tPrev(kind, id) { ui.modal = { type: 'tprev', kind, id }; render(); },
     progUse(id) {
       const p = findP(id); if (!p) return;
       const d = newDraft(); d.name = p.name; d.weeks = p.weeks || 5; d.deload = p.deload !== false; d.prio = clone(p.prio || {}); d.fromTmpl = p.name;
       d.days = daysOf(p).map(x => ({ id: C.uid(), name: x.name, items: resolveItems(x.items) })).filter(x => x.items.length);
       ui.modal = null; ui.wiz = null; ui.wdraft = null; ui.draft = d; setTab('meso'); save(); render(); window.scrollTo(0, 0);
+    },
+    /** program template builder: the mesocycle builder in template mode (Save template instead of Start) */
+    pNew() { ui.modal = null; ui.wiz = null; ui.draft = Object.assign(newDraft(), { asTmpl: true, name: '', days: [{ id: C.uid(), name: 'Day 1', items: [] }] }); setTab('meso'); render(); window.scrollTo(0, 0); },
+    pEdit(id) {
+      const p = S.programs.find(x => x.id === id); if (!p) return;
+      const d = Object.assign(newDraft(), { asTmpl: true, tmplId: id, name: p.name, weeks: p.weeks || 5, deload: p.deload !== false, prio: clone(p.prio || {}) });
+      d.days = daysOf(p).map(x => ({ id: C.uid(), name: x.name, items: resolveItems(x.items) }));
+      ui.modal = null; ui.wiz = null; ui.draft = d; setTab('meso'); render(); window.scrollTo(0, 0);
+    },
+    pTmplSave() {
+      const d = ui.draft, name = (d.name || '').trim();
+      if (!name) { toast('Give it a name'); return; }
+      const days = d.days.map(x => ({ name: x.name, items: tItems(x.items) })).filter(x => x.items.length);
+      if (!days.length) { toast('Add at least one exercise'); return; }
+      if (d.days.some(x => x.items.some(i => i.min > i.max))) { toast('Min reps must be ≤ max reps'); return; }
+      const p = { id: d.tmplId || 'p' + C.uid(), name, weeks: d.weeks, deload: !!d.deload, prio: clone(d.prio || {}), days };
+      const k = S.programs.findIndex(x => x.id === d.tmplId);
+      if (k >= 0) S.programs[k] = Object.assign({}, S.programs[k], p); else S.programs.push(Object.assign(p, { created: Date.now() }));
+      ui.draft = null; ui.tk = 'prog'; save(); Shell.more('templates'); toast('Program template saved');
     },
     pDel(id) { const p = S.programs.find(x => x.id === id); if (p && confirm('Delete "' + p.name + '"?')) { S.programs = S.programs.filter(x => x !== p); ui.modal = null; save(); render(); } },
     /** src: 'meso' (the active block) | 'draft' (the builder) */
@@ -1206,9 +1231,9 @@
       ui.modal = null; save(); render(); toast('Saved to your workouts');
     },
     // --- workout template editor
-    wNew() { ui.modal = null; ui.wdraft = { id: null, name: '', rest: null, items: [] }; ui.tk = 'work'; setTab('tmpl'); render(); window.scrollTo(0, 0); },
-    wEdit(id) { const t = S.wtemplates.find(x => x.id === id); if (!t) return; ui.modal = null; ui.wdraft = { id, name: t.name, rest: t.rest || null, items: clone(t.items).filter(x => EX[x.exId]) }; ui.tk = 'work'; setTab('tmpl'); render(); window.scrollTo(0, 0); },
-    wCustomize(id) { const t = findW(id); if (!t) return; ui.modal = null; ui.wdraft = { id: null, name: t.name + ' (mine)', rest: t.rest || null, items: resolveItems(t.items) }; ui.tk = 'work'; setTab('tmpl'); save(); render(); window.scrollTo(0, 0); },
+    wNew() { ui.modal = null; ui.wdraft = { id: null, name: '', rest: null, items: [] }; ui.tk = 'work'; Shell.more('templates'); },
+    wEdit(id) { const t = S.wtemplates.find(x => x.id === id); if (!t) return; ui.modal = null; ui.wdraft = { id, name: t.name, rest: t.rest || null, items: clone(t.items).filter(x => EX[x.exId]) }; ui.tk = 'work'; Shell.more('templates'); },
+    wCustomize(id) { const t = findW(id); if (!t) return; ui.modal = null; ui.wdraft = { id: null, name: t.name + ' (mine)', rest: t.rest || null, items: resolveItems(t.items) }; ui.tk = 'work'; save(); Shell.more('templates'); },
     wDel(id) { const t = S.wtemplates.find(x => x.id === id); if (t && confirm('Delete "' + t.name + '"?')) { S.wtemplates = S.wtemplates.filter(x => x !== t); ui.modal = null; ui.wdraft = null; save(); render(); } },
     wdIt(ii, f, v) { ui.wdraft.items[ii][f] = Math.max(1, parseInt(v) || 1); },
     wdDel(ii) { ui.wdraft.items.splice(ii, 1); render(); },
@@ -1239,7 +1264,7 @@
     view() { reindex(); return (VIEWS[ui.tab] || VIEWS.train)(); },
     modal() { reindex(); return ui.modal ? modalHTML() : ''; },
     closeModal() { ui.modal = null; },
-    busy() { return !!(ui.wiz || ui.draft || ui.wdraft); },
+    busy() { return !!(ui.wiz || ui.draft); },
     get tab() { return ui.tab; },
     set tab(t) { ui.tab = VIEWS[t] ? t : 'train'; },
     state: () => S,
@@ -1249,6 +1274,7 @@
     hasData: () => !!(S.sessions.length || S.mesos.length),
     hasActiveMeso: () => !!activeMeso(),
     dayInfo,
-    settingsHTML, historyHTML, libraryHTML, todayCard,
+    settingsHTML, historyHTML, libraryHTML, todayCard, templatesHTML,
+    templateCount: () => C.PROGRAMS.length + C.WORKOUTS.length + S.programs.length + S.wtemplates.length,
   };
 })();

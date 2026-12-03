@@ -20,7 +20,7 @@
     ['more', SVG('<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>'), 'More'],
   ];
   // sub-sections inside a tab, shown as a segmented control under the brand bar
-  const SUB = { train: [['train', 'Workout'], ['meso', 'Mesocycle'], ['tmpl', 'Templates'], ['prog', 'Progress']], food: [['log', 'Log'], ['meals', 'Planner'], ['plan', 'Plan & Coach']] };
+  const SUB = { train: [['train', 'Workout'], ['meso', 'Mesocycle'], ['prog', 'Progress']], food: [['log', 'Log'], ['meals', 'Planner'], ['plan', 'Plan & Coach']] };
   const modOf = (tab) => tab === 'train' ? GAINS : MACROS;
 
   const ui = { tab: 'today', modal: null, tipHidden: false, morePage: null };
@@ -100,6 +100,7 @@
     exercises: ['Exercise library', () => GAINS.libraryHTML()],
     foods: ['Food library', () => MACROS.libraryHTML(true)],
     meals: ['Meals', () => MACROS.mealSettingsHTML()],
+    templates: ['Templates', () => GAINS.templatesHTML()],
   };
   function viewMorePage(k) {
     const [title, body] = MORE_PAGES[k];
@@ -121,7 +122,8 @@
     h += '<h2>Food databases</h2>' + MACROS.foodDbHTML();
     h += `<h2>Libraries</h2><div class="card" style="padding:2px 15px">
       <div class="li" onclick="Shell.more('exercises')"><div class="sp"><b class="sm">Exercise library</b><div class="xs mut num">${g.exercises.length} movements · add, edit, rep ranges, rest</div></div><span class="chev">›</span></div>
-      <div class="li" onclick="Shell.more('foods')"><div class="sp"><b class="sm">Food library</b><div class="xs mut num">${MACROS.foodCount()} foods · add, edit, favorites</div></div><span class="chev">›</span></div></div>`;
+      <div class="li" onclick="Shell.more('foods')"><div class="sp"><b class="sm">Food library</b><div class="xs mut num">${MACROS.foodCount()} foods · add, edit, favorites</div></div><span class="chev">›</span></div>
+      <div class="li" onclick="Shell.more('templates')"><div class="sp"><b class="sm">Templates</b><div class="xs mut num">${GAINS.templateCount()} programs &amp; workouts · build, edit, start</div></div><span class="chev">›</span></div></div>`;
     h += '<h2>Workout history</h2>' + GAINS.historyHTML();
     h += `<div style="height:10px"></div><button class="bad ghost" style="width:100%" onclick="Shell.reset()">Erase all data</button>
       <div class="xs dim" style="text-align:center;margin:16px 0 2px"><a href="https://noahfrain.github.io/openCOACH/privacy.html" target="_blank" rel="noopener" onclick="if(window.Native){Native.open(this.href);return false}">Privacy</a> · <a href="https://noahfrain.github.io/openCOACH/support.html" target="_blank" rel="noopener" onclick="if(window.Native){Native.open(this.href);return false}">Support</a></div><div class="xs dim num" style="text-align:center;margin:0 0 6px">openCOACH · build ${BUILD}${window.Native ? '' : ` · <a href="#" onclick="Shell.checkUpdate();return false">Check for update</a>`}</div>`;
