@@ -157,6 +157,32 @@ assert.strictEqual(C.addRoom({ muscle: 'Chest', prio: 'N', items: [{ sets: 3 }],
 assert.strictEqual(C.addRoom({ muscle: 'Chest', prio: 'N', items: [{ sets: 3 }], weekSets: 10, daySets: 30 }), 3, 'session full');
 assert.strictEqual(C.addRoom({ muscle: 'Chest', prio: 'P', items: [{ sets: 3 }], weekSets: 10, daySets: 20 }), 8, 'priority cap +2');
 its = [{ sets: 3 }]; assert.deepStrictEqual(C.distributeSets(its, 1, C.addRoom({ muscle: 'Chest', prio: 'N', items: its, weekSets: 10, daySets: 30 })), []);
+// generator exercise choice on the real library
+{
+  const real = C.seedExercises(), rb = Object.fromEntries(real.map(e => [e.id, e]));
+  for (const prio of PRIOS) for (const type of ['full', 'upper-lower']) for (let n = 2; n <= 6; n++) {
+    const plan = C.generatePlan({ days: n, prio, type, exercises: real });
+    const tag = type + ' ' + n + 'd ' + JSON.stringify(prio);
+    const all = plan.flatMap(d => d.items.map(it => rb[it.exId]));
+    for (const d of plan) {
+      const pats = d.items.map(it => C.patternOf(rb[it.exId]));
+      assert.strictEqual(new Set(pats).size, pats.length, 'duplicate pattern in ' + d.name + ': ' + tag);
+      if (/^Upper/.test(d.name)) {
+        const mus = new Set(d.items.map(it => rb[it.exId].muscle));
+        assert.ok(mus.has('Chest') && mus.has('Back'), d.name + ' needs a push and a pull: ' + tag);
+      }
+    }
+    assert.ok(!all.some(e => e.load === 'assist'), 'assisted lift alongside bodyweight version: ' + tag);
+    assert.ok(!all.some(e => /^Deadlift/.test(e.name)), 'deadlift auto-programmed: ' + tag);
+    const ham = all.filter(e => e.muscle === 'Hamstrings');
+    if (ham.length >= 2) assert.ok(ham.some(e => C.patternOf(e) === 'legcurl') && ham.some(e => C.patternOf(e) === 'hinge'), 'hamstrings need a hinge and a curl: ' + tag);
+  }
+  // used the assisted machine last meso: keep it, drop the bodyweight version
+  const ap = real.find(e => e.name === 'Assisted Pull Up (Machine)');
+  const plan = C.generatePlan({ days: 4, prio: {}, type: 'upper-lower', exercises: real, prefer: new Set([ap.id]) });
+  const names = plan.flatMap(d => d.items.map(it => rb[it.exId].name));
+  assert.ok(names.includes('Assisted Pull Up (Machine)') && !names.includes('Pull Up'), names.join(', '));
+}
 console.log('core v9: all tests passed');
 
 // ---------- templates: every exercise name resolves against the seed library ----------

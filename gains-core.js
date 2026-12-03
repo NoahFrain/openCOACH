@@ -606,6 +606,9 @@ Ab Wheel|Abs|8-15|5`.trim().split('\n');
       const wk = directTarget(mu, P(mu), planned); if (!idxs.length || wk <= 0) continue;
       const v = { freq: 3, ...VOL[mu], cap: sessionCap(mu, P(mu)) };
       let f = Math.max(1, Math.ceil(wk / 6));                  // ~6 sets a session, so a muscle lands on fewer days
+      // anchors (chest/back up top, quads/hams below) go on every eligible day they can recover from, so no
+      // upper day comes out push-only or pull-only and no lower day skips a squat or hinge
+      if (ANCHORS.has(mu)) f = Math.max(f, Math.min(idxs.length, v.freq, Math.floor(wk / 2)));
       f = Math.min(f, v.freq, idxs.length);                    // respect recovery + days available
       f = Math.min(idxs.length, Math.max(f, Math.ceil(wk / v.cap))); // spread out rather than exceed cap
       const total = Math.min(wk, v.cap * f);                   // per-session cap wins over weekly target
@@ -628,6 +631,95 @@ Ab Wheel|Abs|8-15|5`.trim().split('\n');
     });
     return { names, load, targets: planned };
   }
+  const ANCHORS = new Set(['Chest', 'Back', 'Quads', 'Hamstrings']);
+
+  /* Movement patterns. The generator never puts two lifts of one pattern on the same day (no barbell
+     squat + Smith squat, no two lateral raises) and rotates patterns across the week, so hamstrings get
+     a hinge AND a curl, back gets a vertical pull AND a row. Unknown/custom lifts are their own pattern. */
+  const PATTERNS = [
+    [/pullover|straight arm/i, 'pullover'],
+    [/assisted pull|pull ?up|chin ?up|pulldown/i, 'vpull'],
+    [/row/i, 'row'],
+    [/^deadlift/i, 'deadlift'],
+    [/incline.*(press|bench)/i, 'incline'],
+    [/fly|pec deck/i, 'fly'],
+    [/close grip|triceps dip|assisted dip/i, 'tripress'],
+    [/bench press|chest press|chest dip|push ?up/i, 'flat'],
+    [/lateral raise/i, 'lateral'],
+    [/overhead press|shoulder press/i, 'ohp'],
+    [/face pull|reverse fly|rear delt/i, 'reardelt'],
+    [/shrug/i, 'shrug'],
+    [/hammer/i, 'hammer'],
+    [/preacher/i, 'preacher'],
+    [/incline.*curl/i, 'inclinecurl'],
+    [/wrist curl/i, 'wrist'],
+    [/reverse curl/i, 'revcurl'],
+    [/leg curl/i, 'legcurl'],
+    [/curl/i, 'curl'],
+    [/pushdown/i, 'pushdown'],
+    [/overhead triceps|triceps extension/i, 'ohext'],
+    [/skull/i, 'skull'],
+    [/hack squat|leg press/i, 'machsquat'],
+    [/split squat|lunge|step ?up/i, 'lunge'],
+    [/squat/i, 'squat'],
+    [/leg extension/i, 'legext'],
+    [/romanian|rdl|stiff|good morning/i, 'hinge'],
+    [/hip thrust|glute bridge/i, 'thrust'],
+    [/abduct/i, 'abduct'],
+    [/kickback/i, 'kickback'],
+    [/back extension|hyperextension/i, 'backext'],
+    [/seated calf/i, 'seatcalf'],
+    [/calf/i, 'calf'],
+    [/leg raise|knee raise/i, 'legraise'],
+    [/crunch|sit ?up/i, 'crunch'],
+    [/ab wheel|rollout/i, 'rollout'],
+  ];
+  function patternOf(ex) {
+    const n = String((ex && ex.name) || '');
+    for (const [re, p] of PATTERNS) if (re.test(n)) return p;
+    return 'x:' + ((ex && ex.id) || n);
+  }
+  /* Lifts the generator doesn't hand out on its own (still in the library, and kept if you used them
+     last meso): conventional deadlifts are a lot of fatigue per hypertrophy set. */
+  const GEN_SKIP = new Set(['deadlift']);
+
+  /** Candidate list for a muscle: prefer-first, library order, assisted variants dropped when the
+   * bodyweight version is also on offer (and vice versa if you used the assisted one last meso). */
+  function genCandidates(list, prefer) {
+    const has = (e) => !!(prefer && prefer.has(e.id));
+    let out = list.filter(e => !GEN_SKIP.has(patternOf(e)) || has(e));
+    const pairs = {};
+    out.forEach(e => { const p = patternOf(e); (pairs[p] || (pairs[p] = [])).push(e); });
+    out = out.filter(e => {
+      const same = pairs[patternOf(e)];
+      if (e.load === 'assist') return has(e) || !same.some(o => o.load === 'bw');
+      if (e.load === 'bw') return !same.some(o => o.load === 'assist' && has(o)) || has(e);
+      return true;
+    });
+    return out.length ? out : list.slice();
+  }
+  // isolation patterns that shouldn't be a muscle's only lift of the day when a compound is available
+  const ACCESSORY = new Set(['pullover', 'fly', 'legext', 'kickback', 'abduct']);
+  function lexLess(a, b) { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false; }
+  /** pick k distinct lifts for one muscle on one day: new pattern today first, then patterns this
+   * muscle hasn't had this week, then lifts it hasn't had, then preferred / library order */
+  function pickLifts(cands, k, dayPat, weekPat, weekEx) {
+    const picked = [];
+    for (let s = 0; s < k; s++) {
+      let best = null, bestKey = null;
+      cands.forEach((e, i) => {
+        if (picked.includes(e)) return;
+        const p = patternOf(e);
+        const key = [dayPat.has(p) ? 1 : 0, !picked.length && ACCESSORY.has(p) ? 1 : 0, weekPat[p] || 0, weekEx[e.id] || 0, i];
+        if (!bestKey || lexLess(key, bestKey)) { best = e; bestKey = key; }
+      });
+      if (!best || (bestKey[0] && picked.length)) break;   // ran out of distinct patterns: fewer, bigger slots
+      picked.push(best); dayPat.add(patternOf(best));
+      weekPat[patternOf(best)] = (weekPat[patternOf(best)] || 0) + 1; weekEx[best.id] = (weekEx[best.id] || 0) + 1;
+    }
+    return picked;
+  }
+
   /** split a muscle's session sets into 2-4 set exercises */
   function chunkSets(total, maxEx) {
     if (total <= 0) return [];
@@ -642,21 +734,28 @@ Ab Wheel|Abs|8-15|5`.trim().split('\n');
     const { names, load } = buildSplit(o.days, o.prio, o.type, o.free);
     const byMuscle = {};
     for (const e of o.exercises) (byMuscle[e.muscle] || (byMuscle[e.muscle] = [])).push(e);
-    for (const mu in byMuscle) byMuscle[mu].sort((a, b) => (o.prefer && o.prefer.has(b.id) ? 1 : 0) - (o.prefer && o.prefer.has(a.id) ? 1 : 0));
-    const ptr = {}, TIER = { P: 0, N: 1, M: 2 };
+    for (const mu in byMuscle) {
+      byMuscle[mu].sort((a, b) => (o.prefer && o.prefer.has(b.id) ? 1 : 0) - (o.prefer && o.prefer.has(a.id) ? 1 : 0));
+      byMuscle[mu] = genCandidates(byMuscle[mu], o.prefer);
+    }
+    const TIER = { P: 0, N: 1, M: 2 }, weekPat = {}, weekEx = {};
     const tier = mu => TIER[(o.prio && o.prio[mu]) || 'N'];
-    return load.map((l, di) => ({
-      id: uid(), name: names[di],
-      items: Object.keys(l).sort((a, b) => tier(a) - tier(b) || DAY_ORDER.indexOf(a) - DAY_ORDER.indexOf(b)).flatMap(mu => {
-        const cands = byMuscle[mu] || []; if (!cands.length) return [];
-        const chunks = chunkSets(l[mu], cands.length), p = ptr[mu] || 0;
-        ptr[mu] = (p + chunks.length) % cands.length;
-        return chunks.map((sets, k) => {
-          const ex = cands[(p + k) % cands.length], rg = (o.ranges && o.ranges[ex.id]) || ex;
-          return { exId: ex.id, sets, min: rg.min, max: rg.max };
-        });
-      })
-    })).filter(d => d.items.length);
+    return load.map((l, di) => {
+      const dayPat = new Set();
+      return {
+        id: uid(), name: names[di],
+        items: Object.keys(l).sort((a, b) => tier(a) - tier(b) || DAY_ORDER.indexOf(a) - DAY_ORDER.indexOf(b)).flatMap(mu => {
+          const cands = byMuscle[mu] || []; if (!cands.length) return [];
+          const wp = weekPat[mu] || (weekPat[mu] = {});
+          const want = chunkSets(l[mu], cands.length).length;
+          const lifts = pickLifts(cands, want, dayPat, wp, weekEx);
+          return chunkSets(l[mu], lifts.length).map((sets, k) => {
+            const ex = lifts[k], rg = (o.ranges && o.ranges[ex.id]) || ex;
+            return { exId: ex.id, sets, min: rg.min, max: rg.max };
+          });
+        })
+      };
+    }).filter(d => d.items.length);
   }
   /** muscle groups not picked on any freestyle day */
   function missingMuscles(free) {
@@ -766,6 +865,6 @@ Ab Wheel|Abs|8-15|5`.trim().split('\n');
     return rows.join('\n') + '\n';
   }
 
-  const api = { LOADS, inferLoad, effW, fromEff, SET_TYPES, isWork, isHard, SEED_V, SEED_ADDED, WARMUP_SCHEMES, warmups, FB_Q, fbComplete, volumeDelta, distributeSets, weeklyCeiling, addRoom, sessionCap, SESSION_MAX, MAX_PRIO, OVERLAP, indirectSets, directTarget, directTargets, effectiveVolume, nextPrio, prioCount, clamp, TYPES, inferType, MUSCLES, VOL, UPPER, LOWER, DAY_ORDER, weeklyTarget, buildSplit, chunkSets, generatePlan, planVolume, missingMuscles, TEMPLATES, PROGRAMS, WORKOUTS, estMinutes, resolveItem, perfSummary, wowCompare, e1Trend, weightFor, uid, seedExercises, e1rm, roundTo, bump, isDeload, rirFor, plannedSets, suggest, recommend, REC_WEIGHTS, bestE1, hardSetsByMuscle, exerciseSeries, muscleIndex, stalled, toCSV, CSV_COLS, fmtDate, fmtDur, WEEK };
+  const api = { patternOf, genCandidates, ANCHORS, LOADS, inferLoad, effW, fromEff, SET_TYPES, isWork, isHard, SEED_V, SEED_ADDED, WARMUP_SCHEMES, warmups, FB_Q, fbComplete, volumeDelta, distributeSets, weeklyCeiling, addRoom, sessionCap, SESSION_MAX, MAX_PRIO, OVERLAP, indirectSets, directTarget, directTargets, effectiveVolume, nextPrio, prioCount, clamp, TYPES, inferType, MUSCLES, VOL, UPPER, LOWER, DAY_ORDER, weeklyTarget, buildSplit, chunkSets, generatePlan, planVolume, missingMuscles, TEMPLATES, PROGRAMS, WORKOUTS, estMinutes, resolveItem, perfSummary, wowCompare, e1Trend, weightFor, uid, seedExercises, e1rm, roundTo, bump, isDeload, rirFor, plannedSets, suggest, recommend, REC_WEIGHTS, bestE1, hardSetsByMuscle, exerciseSeries, muscleIndex, stalled, toCSV, CSV_COLS, fmtDate, fmtDur, WEEK };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.GCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

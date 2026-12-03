@@ -451,7 +451,7 @@
 
   function viewDraft() {
     const d = ui.draft, muscles = [...new Set(d.days.flatMap(x => x.items.map(i => EX[i.exId] && EX[i.exId].muscle)))].filter(Boolean);
-    const vol = C.effectiveVolume(C.planVolume(d.days, EX));
+    const dir = C.planVolume(d.days, EX), vol = C.effectiveVolume(dir);
     muscles.push(...Object.keys(vol).filter(mu => muscles.indexOf(mu) < 0 && vol[mu] > 0));
     const perDay = d.days.map(x => x.items.reduce((a, it) => a + (+it.sets || 0), 0));
     let h = brandBar()
@@ -465,11 +465,13 @@
     if (!d.editing && !d.fromWiz && !d.fromTmpl && !d.tmplId) h += `<div class="card"><label class="xs mut">${d.asTmpl ? 'Start from' : 'Load template'}<select onchange="G.tmpl(this.value);this.selectedIndex=0"><option value="">Choose a program…</option>${S.programs.length ? `<optgroup label="Your programs">${S.programs.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</optgroup>` : ''}${[...new Set(C.PROGRAMS.map(p => p.group))].map(g => `<optgroup label="${esc(g)}">${C.PROGRAMS.filter(p => p.group === g).map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</optgroup>`).join('')}</select></label></div>`;
     h += '<h2>Weekly sets</h2>';
     h += muscles.length ? `<div class="card">${muscles.slice().sort((x, y) => C.DAY_ORDER.indexOf(x) - C.DAY_ORDER.indexOf(y)).map(mu => {
-      const p = d.prio[mu] || 'N', t = C.weeklyTarget(mu, p), v = vol[mu] || 0, off = v - t;
+      // direct sets vs direct target, judged on the effective total so compound credit still counts
+      const p = d.prio[mu] || 'N', v = dir[mu] || 0, t = Math.max(0, C.directTarget(mu, p, dir)), ind = Math.round(C.indirectSets(mu, dir) * 2) / 2;
+      const off = (vol[mu] || 0) - C.weeklyTarget(mu, p);
       return `<div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)"><span class="sp sm">${esc(mu)}</span>
-        <span class="sm num" style="width:64px;text-align:right;color:${Math.abs(off) <= 2 ? 'var(--mut)' : off < 0 ? 'var(--warn)' : 'var(--acc-hi)'}">${v} / ${t}</span>
+        ${ind ? `<span class="xs dim num" style="margin-right:6px">+${ind}</span>` : ''}<span class="sm num" style="width:52px;text-align:right;color:${Math.abs(off) <= 2 ? 'var(--mut)' : off < 0 ? 'var(--warn)' : 'var(--acc-hi)'}">${t || v ? v + ' / ' + t : '—'}</span>
         <button class="chip ${p}" style="min-height:30px;width:88px" onclick="G.cyc('${esc(mu)}')">${{ P: 'Priority', N: 'Normal', M: 'Maintain' }[p]}</button></div>`;
-    }).join('')}<div class="xs mut" style="margin-top:10px">Effective weekly sets (direct + half of overlapping compound sets) vs. target. Amber means the day layout caps that muscle — spread it across another day to hit target. Sets per session: <b class="num">${perDay.join(' / ')}</b>${Math.max(...perDay) > C.SESSION_MAX ? ' <span style="color:var(--warn)">— over ' + C.SESSION_MAX + ', consider another day</span>' : ''}.</div></div>` : '<div class="card mut sm">Add exercises below to calculate weekly volume.</div>';
+    }).join('')}<div class="xs mut" style="margin-top:10px">Direct weekly sets vs. target: the sets you'll actually log for that muscle. <span class="dim">+n</span> is credit from compounds that also train it (presses → triceps, rows → biceps and rear delts, squats and hinges → glutes) counted at half a set, which is why those targets look low. Amber means the day layout leaves it short — spread it across another day. Sets per session: <b class="num">${perDay.join(' / ')}</b>${Math.max(...perDay) > C.SESSION_MAX ? ' <span style="color:var(--warn)">— over ' + C.SESSION_MAX + ', consider another day</span>' : ''}.</div></div>` : '<div class="card mut sm">Add exercises below to calculate weekly volume.</div>';
     h += '<h2>Days</h2>';
     d.days.forEach((day, di) => {
       h += `<div class="card"><div class="row"><input value="${esc(day.name)}" oninput="gui_day(${di},this.value)"><button class="ico" title="Duplicate day" onclick="G.dupDay(${di})">⧉</button><button class="ico ghost bad" title="Delete day" onclick="G.delDay(${di})">✕</button></div>`;
@@ -603,7 +605,8 @@
       const ms = Object.keys(tgt).filter(mu => ui.pf === 'all' || prioOf(m, mu) === ui.pf).sort((a, b) => C.MUSCLES.indexOf(a) - C.MUSCLES.indexOf(b));
       h += `<h2>Sets this week</h2><div class="card"><div class="row" style="margin-bottom:10px"><button class="ico" onclick="gui_pw(-1)">‹</button><b class="sp num" style="text-align:center">Week ${wk}${C.isDeload(m, wk) ? ' · Deload' : ''}</b><button class="ico" onclick="gui_pw(1)">›</button></div>`;
       ms.forEach(mu => { const d = done[mu] || 0, t = tgt[mu]; h += `<div class="row" style="padding:6px 0"><span style="width:94px" class="sm">${esc(mu)}</span><span class="chip ${prioOf(m, mu)}" style="width:24px;text-align:center;padding:2px 0">${prioOf(m, mu)}</span><div class="bar sp"><i style="width:${Math.min(100, d / t * 100)}%;background:${d >= t ? 'var(--ok)' : 'var(--acc)'}"></i></div><span class="sm num mut" style="width:46px;text-align:right">${d}/${t}</span></div>`; });
-      h += '</div>';
+      const credOnly = Object.keys(C.OVERLAP).filter(mu => !tgt[mu] && C.indirectSets(mu, tgt) >= 1 && (ui.pf === 'all' || prioOf(m, mu) === ui.pf));
+      h += `<div class="xs mut" style="margin-top:8px">Direct sets logged vs. planned.${credOnly.length ? ` ${credOnly.map(esc).join(', ')} ${credOnly.length === 1 ? 'has' : 'have'} no direct work this block; ${credOnly.length === 1 ? "it's" : "they're"} covered by compound credit (half a set per overlapping set).` : ''}</div></div>`;
     }
     // table
     h += '<h2>Muscle summary</h2><div class="card"><table><tr><th>Muscle</th><th>Tier</th><th>Index</th><th>Status</th></tr>';
@@ -684,9 +687,81 @@
     return `<div class="card"><div class="row"><div class="sp">${head}<b style="font-size:16px">${label}: ${esc(pick.name)}</b><div class="xs mut num" style="margin-top:3px">${pick.items.length} exercises · ${sets} sets${todayDone.length ? ' · trained today: ' + esc(todayDone.map(s => s.name).join(', ')) : ''}</div></div><button class="pri sm" onclick="G.start('${pick.id}');G.go('train')">Start</button></div></div>`;
   }
 
+  // --- workout summary
+  /** Snapshot of a finished session, built before `last` is stripped: totals, PRs, per-muscle and per-lift verdicts. */
+  function buildSummary(a, fbNet) {
+    const m = S.mesos.find(x => x.id === a.mesoId), bw = curBW(), prior = S.sessions;
+    const lifts = [], mus = {};
+    let sets = 0, vol = 0, prs = 0, firsts = 0;
+    a.items.forEach(it => {
+      const ex = EX[it.exId]; if (!ex) return;
+      const L = loadOf(ex), done = it.sets.filter(x => x.done);
+      const cur = C.perfSummary(done, { mode: L, bw }); if (!cur.n) return;
+      sets += cur.n; vol += cur.vol;
+      const hist = C.exerciseSeries(prior, it.exId, { mode: L, bwAt });
+      const best = hist.length ? Math.max(...hist.map(p => p.e1)) : 0;
+      const pr = !!(best > 0 && cur.e1 > best * 1.001), first = !hist.length;
+      if (pr) prs++; if (first) firsts++;
+      const prev = it.last && it.last.sets.length ? C.perfSummary(it.last.sets, { mode: L, bw: it.last.bw }) : null;
+      const cmp = prev ? C.wowCompare(prev, cur) : null;
+      let nxt = null;
+      if (m && done.some(x => C.isWork(x) && x.r > 0)) {
+        const nWork = Math.max(1, done.filter(x => x.t !== 'W').length), nextDl = !!(m.deload && a.week + 1 === m.weeks);
+        nxt = C.suggest({ min: it.min, max: it.max }, done, { n: nextDl ? Math.max(1, Math.round(nWork / 2)) : nWork, rir: 2, deload: nextDl, trigger: S.settings.trigger, dropBelow: S.settings.dropBelow, inc: ex.inc, load: L, bw });
+      }
+      lifts.push({ name: ex.name, muscle: ex.muscle, L, top: cur.top, e1: cur.e1, n: cur.n, pr, first, cmp, nxt });
+      const g = mus[ex.muscle] || (mus[ex.muscle] = { sets: 0, pcts: [], up: 0, down: 0, flat: 0 });
+      g.sets += cur.n;
+      if (cmp) { g[cmp.dir]++; if (cmp.basis === 'e1') g.pcts.push(cmp.pct); }
+    });
+    const muscles = Object.keys(mus).sort((x, y) => C.DAY_ORDER.indexOf(x) - C.DAY_ORDER.indexOf(y)).map(mu => {
+      const g = mus[mu], pct = g.pcts.length ? Math.round(g.pcts.reduce((p, c) => p + c, 0) / g.pcts.length * 10) / 10 : null;
+      const dir = pct != null ? (pct >= 0.5 ? 'up' : pct <= -0.5 ? 'down' : 'flat') : g.up > g.down ? 'up' : g.down > g.up ? 'down' : (g.flat ? 'flat' : null);
+      return { mu, sets: g.sets, pct, dir, prio: m ? prioOf(m, mu) : '', delta: fbNet && fbNet[mu] != null ? fbNet[mu] : null };
+    });
+    let next = null;
+    if (m) {
+      const doneDays = new Set(prior.filter(x => x.mesoId === m.id && x.week === m.week).map(x => x.dayId)); doneDays.add(a.dayId);
+      const nd = m.days.find(d => !doneDays.has(d.id)); next = nd ? nd.name : (m.week < m.weeks ? 'Week ' + (m.week + 1) : 'Block complete');
+    }
+    return { name: a.name, week: m ? a.week : null, deload: !!(m && C.isDeload(m, a.week)), dur: (a.end || Date.now()) - a.start, sets, vol, prs, firsts, lifts, muscles, next };
+  }
+  function summaryHTML(q) {
+    const r = q.data, ARR = { up: '▲', flat: '▶', down: '▼' };
+    const pc = (c) => !c ? '' : c.basis === 'e1' ? (c.dir === 'flat' ? 'level' : (c.pct > 0 ? '+' : '') + c.pct + '%') : (c.diff > 0 ? '+' : '') + c.diff + ' reps';
+    const tile = (v, l) => `<div class="sum-t"><b class="num">${v}</b><span class="xs mut">${l}</span></div>`;
+    const volD = Math.round(Shell.toDisp(r.vol));
+    let h = `<div class="modal" onclick="if(event.target===this)G.closeSummary()"><div class="sheet sum"><div class="row" style="align-items:flex-start"><div class="sp"><div class="xs mut" style="text-transform:uppercase;letter-spacing:.08em">Workout complete${r.week ? ' · ' + (r.deload ? 'Deload' : 'Week ' + r.week) : ''}</div><h1 style="font-size:22px;margin:2px 0 0">${esc(r.name)}</h1></div><button class="ico ghost" aria-label="Close" onclick="G.closeSummary()">✕</button></div>`;
+    h += `<div class="sum-tiles">${tile(C.fmtDur(r.dur), 'Duration')}${tile(r.sets, 'Hard sets')}${tile(volD >= 10000 ? (Math.round(volD / 100) / 10) + 'k' : volD.toLocaleString(), 'Volume (' + Shell.unit() + ')')}${tile(r.prs, r.prs === 1 ? 'PR' : 'PRs')}</div>`;
+    if (r.prs) h += `<div class="sum-pr">🏆 ${r.prs === 1 ? 'New estimated 1RM PR' : r.prs + ' new estimated 1RM PRs'}: ${r.lifts.filter(l => l.pr).map(l => esc(l.name)).join(', ')}</div>`;
+    else if (r.firsts && r.firsts === r.lifts.length) h += `<div class="sum-pr dim">Baselines set on ${r.firsts} ${r.firsts === 1 ? 'lift' : 'lifts'}. PRs start counting next time.</div>`;
+    h += `<h2>Muscle groups</h2><div class="card" style="margin-bottom:0"><table><tr><th>Muscle</th><th style="text-align:right">Sets</th><th style="text-align:right">vs last</th><th style="text-align:right">Next wk</th></tr>`;
+    r.muscles.forEach(g => {
+      const vs = g.dir ? `<span class="wow ${g.dir}">${ARR[g.dir]} ${g.pct != null ? (g.dir === 'flat' ? 'level' : (g.pct > 0 ? '+' : '') + g.pct + '%') : ''}</span>` : '<span class="dim xs">new</span>';
+      const nx = g.delta == null ? '<span class="dim xs">–</span>' : g.delta === 0 ? '<span class="mut xs">hold</span>' : `<b class="num" style="color:${g.delta > 0 ? 'var(--ok)' : 'var(--warn)'}">${g.delta > 0 ? '+' : ''}${g.delta} set${Math.abs(g.delta) === 1 ? '' : 's'}</b>`;
+      h += `<tr><td>${g.prio ? `<span class="chip ${g.prio}" style="padding:1px 6px;margin-right:6px">${g.prio}</span>` : ''}${esc(g.mu)}</td><td class="num" style="text-align:right">${g.sets}</td><td style="text-align:right">${vs}</td><td style="text-align:right">${nx}</td></tr>`;
+    });
+    h += `</table><div class="xs dim" style="padding:6px 0 2px">vs last = average change in best estimated 1RM per lift. Next wk = set changes from your pump/soreness/workload ratings.</div></div>`;
+    h += `<h2>Lifts</h2><div class="card" style="margin-bottom:0">`;
+    r.lifts.forEach(l => {
+      const top = l.top ? (l.L === 'bw' ? 'BW' + (l.top.w ? '+' + fw(l.top.w) : '') : l.L === 'assist' ? '−' + fw(l.top.w) : fw(l.top.w)) + ' × ' + l.top.r : '';
+      const nx = l.nxt ? ({ up: '▲ ' + (l.L === 'assist' ? 'less assist ' : '') + fw(l.nxt.to), down: '▼ ' + fw(l.nxt.to), hold: '▶ beat the reps', deload: 'deload', rec: '' }[l.nxt.mode] || '') : '';
+      h += `<div class="sum-l"><div class="sp"><div class="sm" style="font-weight:600">${esc(l.name)}${l.pr ? ' <span class="chip ok-chip" style="padding:1px 6px">PR</span>' : ''}</div><div class="xs mut num">${l.n} set${l.n === 1 ? "" : "s"} · top ${esc(top)}${l.e1 ? ' · e1RM ' + fw(Math.round(l.e1)) : ''}</div></div>
+        <div style="text-align:right">${l.cmp ? `<span class="wow ${l.cmp.dir}">${ARR[l.cmp.dir]} ${pc(l.cmp)}</span>` : '<span class="dim xs">first time</span>'}${nx ? `<div class="xs mut num" style="margin-top:2px">next: ${esc(nx)}</div>` : ''}</div></div>`;
+    });
+    h += `</div>${r.next ? `<div class="sm mut" style="margin:14px 2px 0">Up next: <b style="color:var(--tx)">${esc(r.next)}</b></div>` : ''}<button class="pri" style="width:100%;margin-top:14px" onclick="G.closeSummary()">Done</button></div></div>`;
+    return h;
+  }
+  function finishAskHTML(q) {
+    return `<div class="modal" onclick="if(event.target===this)G.closeModal()"><div class="sheet"><h1 style="font-size:20px;margin-bottom:4px">Finish with ${q.open} unchecked set${q.open === 1 ? '' : 's'}?</h1><div class="sm mut" style="margin-bottom:14px">Unchecked sets are dropped from the log. Planned sets for next week don't change.</div>
+      <button class="pri" style="width:100%" onclick="G.finish(true)">Finish workout</button><button class="ghost" style="width:100%;margin-top:8px" onclick="G.closeModal()">Keep training</button></div></div>`;
+  }
+
   // --- modals
   function modalHTML() {
     const q = ui.modal;
+    if (q.type === 'summary') return summaryHTML(q);
+    if (q.type === 'finishAsk') return finishAskHTML(q);
     if (q.type === 'stype') {
       const it = S.active && S.active.items[q.i], st = it && it.sets[q.j]; if (!st) return '';
       const sub = { '': 'Counts toward volume and drives progression', W: 'Not counted in volume, progression or 1RM', D: 'Counts toward volume; no rest timer; no progression', M: 'Counts toward volume; short rest; no progression', F: 'Taken to failure (0 RIR); drives progression' };
@@ -1004,24 +1079,31 @@
       a.items.splice(i, 1); ui.modal = null; save(); render();
       toast(perm ? name + ' removed from mesocycle' : name + ' skipped');
     },
-    finish() {
+    finish(force) {
       const a = S.active, n = a.items.reduce((c, it) => c + it.sets.filter(s => s.done).length, 0);
       if (!n) { if (confirm('No completed sets. Discard this workout?')) G.discard(true); return; }
-      const open = a.items.some(it => it.sets.some(s => !s.done)); if (open && !confirm('Some sets are unchecked and will be dropped. Finish?')) return;
+      const open = a.items.reduce((c, it) => c + it.sets.filter(s => !s.done).length, 0);
+      if (open && !force) { ui.modal = { type: 'finishAsk', open }; render(); return; }
+      ui.modal = null;
       // apply per-muscle feedback to this workout's plan for next week
-      const fbMsg = [];
+      const fbNet = {};
       if (a.fb) Object.keys(a.fb).forEach(mu => {
-        const pv = fbPreview(mu); if (!pv || !pv.changes.length) return;
+        if (a.fb[mu] && a.fb[mu].skip) return;
+        const pv = fbPreview(mu); if (!pv) return;
+        fbNet[mu] = 0; if (!pv.changes.length) return;
         const { m: fm, items } = fbTargets(mu), ch = C.distributeSets(items, pv.delta, fbRoom(fm, mu, items));
-        const net = ch.reduce((x, c) => x + c.to - c.from, 0); if (net) fbMsg.push(mu + ' ' + (net > 0 ? '+' : '') + net);
+        const net = ch.reduce((x, c) => x + c.to - c.from, 0); fbNet[mu] = net;
         a.fb[mu].delta = net;
       });
-      a.bw = curBW() || undefined;
+      a.bw = curBW() || undefined; a.end = Date.now();
+      const summary = buildSummary(a, fbNet);
       a.items.forEach(it => { it.sets = it.sets.filter(s => s.done); delete it.last; delete it.wowHit; }); // `last` is a copy of older history
-      a.items = a.items.filter(it => it.sets.length); a.end = Date.now();
+      a.items = a.items.filter(it => it.sets.length);
       S.sessions.push(a); S.active = null; stopTimer(); if (window.Native) window.Native.keepAwake(false); try { wake && wake.release(); } catch (e) { }
-      save(); toast(fbMsg.length ? 'Saved · sets next week: ' + fbMsg.join(', ') : 'Workout saved'); render(); window.scrollTo(0, 0);
+      ui.modal = { type: 'summary', data: summary };
+      save(); if (window.Native && summary.prs) window.Native.success(); render(); window.scrollTo(0, 0);
     },
+    closeSummary() { ui.modal = null; render(); },
     discard(skip) { if (skip || confirm('Discard this workout?')) { S.active = null; stopTimer(); if (window.Native) window.Native.keepAwake(false); save(); render(); } },
     tAdd(s) { timerEnd += s * 1000; timerBeeped = false; if (window.Native) window.Native.timerArm(Math.ceil((timerEnd - Date.now()) / 1000)); tickTimer(); }, tStop: stopTimer,
     nextWeek() { const m = activeMeso(); if (m.week >= m.weeks) { G.endMeso(); return; } if (confirm('Advance to week ' + (m.week + 1) + '?')) { m.week++; ui.pw = null; save(); render(); } },

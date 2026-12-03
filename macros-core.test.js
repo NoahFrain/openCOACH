@@ -250,6 +250,23 @@ test('meal targets: even by default, custom shares normalized', () => {
   assert.equal(z[1].kcal, 0); assert.equal(z[0].kcal, 2400);
 });
 
+test('completed meals: the rest of the day is re-split across open meals', () => {
+  const plan = { kcal: 2400, p: 200, c: 240, f: 80 };
+  const mt = C.mealTargets(plan, ['A', 'B', 'C', 'D'], {});
+  assert.equal(C.openMealTargets(mt, [null, null, null, null], plan), mt, 'nothing done: unchanged');
+  const r = C.openMealTargets(mt, [{ kcal: 300, p: 30, c: 30, f: 5 }, null, null, null], plan);
+  assert.equal(r[0].done, true); assert.equal(r[0].kcal, 300);
+  assert.deepEqual(r.slice(1).map(x => x.kcal), [700, 700, 700]);
+  assert.deepEqual(r.slice(1).map(x => x.p), [57, 57, 57]);
+  // over-ate early: open meals floor at 0, never negative
+  const o = C.openMealTargets(mt, [{ kcal: 3000, p: 250, c: 300, f: 100 }, null, null, null], plan);
+  assert.ok(o.slice(1).every(x => x.kcal === 0 && x.p === 0));
+  // custom split keeps its shape among open meals (B 50% vs C/D 25% of what's left)
+  const cu = C.mealTargets(plan, ['A', 'B', 'C', 'D'], { A: 25, B: 37.5, C: 18.75, D: 18.75 });
+  const cr = C.openMealTargets(cu, [{ kcal: 600, p: 50, c: 60, f: 20 }, null, null, null], plan);
+  assert.equal(cr[1].kcal, 900); assert.equal(cr[2].kcal, 450);
+});
+
 test('portion solver hits a meal target with protein + carb + fat sources', () => {
   const chicken = F['f_chickenbreastcooked'], oil = F['f_oliveoilextravirgin'];
   const tgt = { p: 50, c: 80, f: 15 };
