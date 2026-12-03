@@ -482,6 +482,9 @@ a:hover{text-decoration:underline}
 .scan-line{position:absolute;left:14%;right:14%;top:50%;height:2px;background:linear-gradient(90deg,transparent,var(--acc-hi),transparent);pointer-events:none}
 .src-tag{font-size:10px;font-weight:700;letter-spacing:.05em;padding:2px 6px;border-radius:6px;background:var(--acc-deep);color:var(--acc-hi);text-transform:uppercase}
 .src-tag.usda{background:var(--ok-bg);color:var(--ok)}
+.src-tag.on{background:var(--line);color:var(--tx)}
+.src-tag.menu{background:var(--warn-bg,var(--acc-deep));color:var(--warn,var(--acc-hi))}
+.li .src-tag{flex:none;margin-right:6px;max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .scan-wrap.h5 .scan-frame,.scan-wrap.h5 .scan-line{display:none}
 #scan_fallback video{display:block;width:100%!important}
 .sec-h{font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);font-weight:600;padding:10px 2px 2px}
@@ -628,6 +631,8 @@ body{box-sizing:border-box;min-height:calc(100vh + 1px);min-height:calc(100lvh +
 <script src="native.js"></script>
 <script src="gains-core.js"></script>
 <script src="macros-core.js"></script>
+<script src="food-search.js"></script>
+<script src="data/chains.js"></script>
 <script src="shell.js"></script>
 <script src="gains.js"></script>
 <script src="macros.js"></script>

@@ -38,14 +38,19 @@ gains-core.js       training logic, pure (window.GCore / node module)
 gains.js            training module: views + actions (window.GAINS, actions G.*)
 macros-core.js      nutrition logic, pure (window.MCore / node module)
 macros.js           nutrition + body module (window.MACROS, actions M.*)
+food-search.js      on-device food search + catalog loaders, pure (window.FoodSearch / node module)
+data/chains.js      curated chain-restaurant menus (window.CHAIN_MENUS), hand-copied from official pages
+data/*.json         bundled catalog built by the "Food data" Action: opennutrition.json, usda.json
+scripts/build-food-db.mjs / build-usda-db.mjs   build those two files
 app.js              tab bar, Today, More, tutorial, backup/restore, boot
 sw.js               offline cache (network-first, 2.5 s timeout)
 vendor/             html5-qrcode (barcode fallback when BarcodeDetector is missing)
 gains-core.test.js  node gains-core.test.js
 macros-core.test.js node --test macros-core.test.js
+food-search.test.js node --test food-search.test.js
 ```
 
-Script order matters: `config → native → gains-core → macros-core → shell → gains → macros → pro → app`.
+Script order matters: `config → native → gains-core → macros-core → food-search → data/chains → shell → gains → macros → pro → app`.
 
 ## Architecture
 
@@ -297,10 +302,15 @@ Filterable by priority tier and by current mesocycle vs. all time.
   - **Copy meals from another day:** pick any logged day (recent chips or a date), tick the meals to bring over, keep their meals or put everything into one. *Copy yesterday's meals* stays as a one-tap shortcut on an empty day.
   - Meals per day (1–8) and their names are set in More → Nutrition → Meals.
   - Water tracking; fiber, sodium, potassium, calcium, iron and vitamin D bars.
-- **Food databases:**
-  - **Open Food Facts** works with no key: text search and UPC/EAN barcodes.
-  - **USDA FoodData Central** with a free personal key (More → Food databases), stored only on the device.
-  - Any online food you log or scan is cached locally for offline reuse.
+- **Food search (no key, works offline):** one search box over your library and a bundled catalog, ranked together.
+  - **Chain menus** (`data/chains.js`): per-serving facts copied from each chain's nutrition page, with sizes (8 ct / 12 ct, small / large). Chick-fil-A so far; add a chain by copying its block.
+  - **OpenNutrition** (`data/opennutrition.json`, ODbL): everyday, prepared and ~50 chains' restaurant foods. Credited in the results and in More → Food databases, as the license requires.
+  - **USDA basics** (`data/usda.json`, public domain): Foundation Foods, SR Legacy and FNDDS survey foods. Ids match the old live USDA search, so earlier logs still line up.
+  - Build both JSON files with Actions → **Food data** → Run workflow (it downloads the sources and commits the result). Without them, search still covers chain menus and your foods.
+  - Search normalizes chain spellings (*chick fil a*, *Chick-fil-A®*, *CFA* → one word), stems plurals, matches prefixes and one- or two-letter typos, needs every word first and only then shows near misses. Favorites and frequent foods rank up.
+  - **Open Food Facts** (no key) for packaged foods and UPC/EAN barcodes: press Search / Enter to add its results below the built-in ones.
+  - **USDA live search** only if you paste your own key (More → Food databases); it's optional now that the basics are built in.
+  - Any food you log or scan is saved to your library for offline reuse.
 - **Barcode and QR scanner:**
   - Uses the native `BarcodeDetector` where available, and lazy-loads the bundled `html5-qrcode` otherwise. Manual entry is also available.
   - Handles UPC/EAN codes, product URLs and JSON food QR codes. Barcode formats are normalized, so cached products match offline.
@@ -349,6 +359,11 @@ node --test macros-core.test.js
 Static files: upload the folder to any HTTPS host (e.g. GitHub Pages), open it in Safari or Chrome, and add it to the home screen. Bump `V` in `sw.js` and `BUILD` in `app.js` on each release.
 
 ## Changelog
+
+### v1.12 — 2026-12-03
+- **Food search rebuilt, no key needed:** one search box over your foods, curated chain menus, a bundled OpenNutrition catalog and USDA's basic foods, all on the device. "chick fil a grilled" now finds Grilled Nuggets (8 / 12 / 30 ct). Open Food Facts results join on Enter.
+- Typo-, plural- and spelling-tolerant ranking (`food-search.js`), with tests.
+- "Food data" GitHub Action builds `data/opennutrition.json` and `data/usda.json`.
 
 ### v1.10 — 2026-12-03
 - **Planner split matrix:** spread the day by calories or by macro, per meal.

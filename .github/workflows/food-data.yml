@@ -1,0 +1,37 @@
+name: Food data
+# Downloads the OpenNutrition dataset and USDA's free basic-food data (Foundation, SR Legacy, FNDDS) and commits
+# data/opennutrition.json + data/usda.json — the bundled, keyless food catalog.
+# Run it from the Actions tab → "Food data" → Run workflow. Re-run when either source publishes a new release
+# (update the URL input / USDA_FILES), then bump V in sw.js so installed web apps pick it up.
+on:
+  workflow_dispatch:
+    inputs:
+      dataset_url:
+        description: OpenNutrition dataset .zip URL
+        required: false
+        default: https://downloads.opennutrition.app/opennutrition-dataset-2025.1.zip
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Build OpenNutrition catalog
+        continue-on-error: true
+        env:
+          OPENNUTRITION_URL: ${{ inputs.dataset_url }}
+        run: node scripts/build-food-db.mjs
+      - name: Build USDA basic foods
+        continue-on-error: true
+        run: node scripts/build-usda-db.mjs
+      - name: Commit if changed
+        run: |
+          git add data/*.json
+          if git diff --cached --quiet; then echo "No change"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898699+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update bundled food catalog (OpenNutrition + USDA)"
+          git push
