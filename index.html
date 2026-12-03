@@ -543,6 +543,30 @@ button.ex-hd:active{opacity:.7;transform:none}
 .ex-hist:last-child{border-bottom:0}
 .ok-tx{color:var(--ok)}
 button.link{background:none;border:0;padding:0;min-height:0;color:var(--acc);font:inherit;font-weight:600;box-shadow:none;text-decoration:underline;text-underline-offset:3px}
+.bad-tx{color:var(--bad)}
+/* week-over-week arrow on a workout card: solid = how today compares so far, dashed = the plan */
+.wow{display:inline-flex;align-items:center;gap:3px;margin-left:8px;padding:1px 7px;border-radius:7px;font-size:11.5px;font-weight:650;letter-spacing:.01em;border:1px solid transparent;vertical-align:1px;cursor:pointer;white-space:nowrap}
+.wow.up{background:var(--ok-bg);color:var(--ok);border-color:var(--ok-line)}
+.wow.down{background:var(--bad-bg);color:var(--bad);border-color:rgba(217,122,130,.3)}
+.wow.flat{background:var(--card2);color:var(--tx2);border-color:var(--line2)}
+.wow.new{background:var(--acc-soft);color:var(--acc-hi)}
+.wow.plan{background:transparent;border-style:dashed;font-weight:600}
+.wow.plan.up{border-color:var(--ok-line)}.wow.plan.down{border-color:rgba(217,122,130,.35)}.wow.plan.flat{border-color:var(--line2);color:var(--mut)}.wow.plan.new{border-color:rgba(139,116,189,.4)}
+.wow-v{padding:11px 14px;font-size:14px;color:var(--tx2)}
+.wow-v.up{background:var(--ok-bg);border-color:var(--ok-line);color:var(--ok)}
+.wow-v.down{background:var(--bad-bg);border-color:rgba(217,122,130,.3);color:var(--bad)}
+/* quick workout tile */
+.qk-ic{width:38px;height:38px;border-radius:12px;flex:none;display:inline-flex;align-items:center;justify-content:center;background:var(--acc-soft);color:var(--acc-hi);border:1px solid rgba(139,116,189,.3)}
+
+/* food multi-select */
+button.msel{width:32px;min-height:32px;height:32px;padding:0;border-radius:99px;flex:none;font-size:16px;font-weight:600;color:var(--mut);background:transparent;border:1.5px solid var(--line2)}
+button.msel.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.li.li-on{background:var(--acc-soft);margin:0 -8px;padding-left:10px;padding-right:8px;border-radius:10px}
+.msel-hint{display:inline-flex;width:16px;height:16px;border-radius:99px;border:1.5px solid var(--line2);align-items:center;justify-content:center;font-size:11px;line-height:1;color:var(--mut)}
+.msel-bar{position:sticky;bottom:calc(-24px - var(--safe-area-inset-bottom,env(safe-area-inset-bottom)));display:flex;align-items:center;gap:8px;margin:10px -16px 0;padding:10px 16px calc(12px + var(--safe-area-inset-bottom,env(safe-area-inset-bottom)));background:var(--card);border-top:1px solid var(--line2);box-shadow:0 -10px 24px rgba(0,0,0,.25);z-index:2}
+[data-theme=light] .msel-bar{box-shadow:0 -8px 20px rgba(30,25,45,.1)}
+.msel-row{padding:10px 0;border-bottom:1px solid var(--line)}
+.msel-row select,.msel-row input{min-height:40px}
 </style>
 </head>
 <body>

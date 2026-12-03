@@ -7,7 +7,7 @@ Training, nutrition and bodyweight in one offline-first web app for iPhone and A
 | Tab | What's there |
 |---|---|
 | **Today** | Next workout this week (or resume one in progress), today's intake vs. targets, trend weight + weigh-in. Install tip, backup reminder and weekly check-in appear here |
-| **Train** | Workout · Mesocycle · Progress. The sub-nav hides mid-workout and inside the mesocycle wizard |
+| **Train** | Workout · Mesocycle · Templates · Progress. The sub-nav hides mid-workout and inside the mesocycle wizard / template editor |
 | **Food** | Log · Planner · Plan & Coach |
 | **Body** | Weigh-ins, trend weight, body composition, adaptive expenditure, intake history |
 | **More** | Backup / restore, CSV exports, appearance, units, Nutrition (sex, meals), training settings, food databases, Libraries (exercise and food library, each on its own page), workout history, replay tutorial, erase all |
@@ -67,9 +67,13 @@ gains: {
   exercises: [ { id, name, muscle, type, load, min, max, inc, rest? } ],   // load: ext | bw | assist
   mesos: [ { id, name, start, weeks, deload, week, prio, sched?, days: [ { id, name, dow?, items: [ { pid, exId, sets, min, max } ] } ] } ],
   activeMesoId, active,                                                    // active = workout in progress
-  sessions: [ { id, mesoId, week, dayId, name, start, end, note, bw, fb, items: [ { exId, pid, min, max, note, sets: [ { w, r, rir, done, t } ] } ] } ],
+  sessions: [ { id, mesoId, week, dayId, name, start, end, note, bw, fb, quick?, tmpl?, items: [ { exId, pid, min, max, note, rest?, sets: [ { w, r, rir, done, t } ] } ] } ],
+  programs:   [ { id, name, weeks, deload, prio, days: [ { name, items: [ { exId, sets, min, max } ] } ] } ],   // your mesocycle templates
+  wtemplates: [ { id, name, rest?, items: [ { exId, sets, min, max, rest? } ] } ],                          // your single-workout templates
 }
 ```
+
+- **Quick workouts** have `mesoId: null`, `quick: true` and `dayId: 'q:<template id>'` (null for an empty workout), so progression keys to the last time you ran the same template.
 
 - `mesos[].days[].items[]` is the **plan**; `sessions[].items[].sets[]` is the **log**.
 - `prio` maps muscle → `'P'` priority, `'N'` normal, `'M'` maintain.
@@ -231,6 +235,24 @@ Types carry to the same position next week; drop and myo sets keep last week's n
 - **Rest timer:** per-exercise rest, also editable in the library. Blank means the default.
 - **Skip / remove:** drop the movement from this workout only, or from the mesocycle plan (the weekly set loss is shown). Plan slots have a stable `pid`, so removals and permanent swaps hit the right slot.
 
+### Week over week
+
+Every movement on a workout card carries an arrow comparing it with the last time it was done in the same slot (or anywhere, if this slot is new):
+- **Dashed** before any set is checked: the plan's move (`▲ +10 lb`, `▶ beat reps`, `▼ −5 lb`, `new`).
+- **Solid** once a working set is checked: best e1RM so far vs. last time (`▲ +3.1%`, `▶ level`, `▼ 2.0%`). Bodyweight/assisted lifts without a weigh-in compare reps over the sets both share. Within ±0.5% is level. The first time a movement pulls ahead, a toast says so.
+
+**⋯ → Week over week** (or tap the arrow) shows last time vs. today (best e1RM, top set, hard sets, total reps, volume; totals get a verdict only once today has as many sets), the next prescription if you finish like this (double progression on today's sets), and an e1RM trend: least squares over the last 8 sessions + today, clamped to ±5%/week, projected 4 weeks with the matching 2-RIR working weight. `perfSummary`, `wowCompare`, `e1Trend` in `gains-core.js`.
+
+### Templates (Train → Templates)
+
+- **Programs:** whole mesocycles. Built in: Upper/Lower 4-day, PPL 6-day, PPL 3-day, Full Body 3-day, Minimalist 2-day, Bro Split 5-day, Superhero 5-day (side delts/back/chest priority), Glute Builder 4-day, Hourglass 5-day, Full Body Sculpt 3-day. *Use this program* loads it (days, sets, rep ranges, priorities, weeks) into the builder to tweak and start. Save your own from Mesocycle or the builder (*Save as program template*). Also reachable from New mesocycle → *Start from a program*, and the custom builder's *Load template*.
+- **Workouts:** single sessions outside the mesocycle. Built in: Upper, Lower, Push, Pull, Legs, Pool Party Pump (45 s rest, high reps), Full Body Express, Arm Farm, Glute Day, Hotel Gym. Make your own with *+ New template*, *Customize a copy*, *Save as template* during a quick workout, or *Save as workout* on a mesocycle day. A template's rest overrides each exercise's default for that session.
+- Built-ins reference exercises by name (`PROGRAMS`, `WORKOUTS` in `gains-core.js`); a seed exercise you deleted is re-added when a template needs it.
+
+### Quick workout
+
+Train → Workout → *Quick workout* (also on Today with no block): an empty workout or any workout template. Not tied to the mesocycle: no volume feedback, not counted in *Sets this week*, shown in history with a *Quick* chip. *+ Add exercise* works in every workout (this session only).
+
 ### Progress
 
 - **Strength index by muscle:** estimated 1RM (load actually moved) indexed to the first session at 100.
@@ -253,6 +275,7 @@ Filterable by priority tier and by current mesocycle vs. all time.
   - **Exclude** removes a day regardless.
   - The status card at the bottom of each Log day shows and overrides this.
 - **Logging:** + Add per meal.
+  - **Pick several at once:** tap ＋ on any food to start a selection (rows then tick on tap); the sticky bar shows the running total; *Review* sets each amount (servings or grams) and the meal, then logs them all. Scanning while picking adds the scanned food to the selection.
   - Favorites, Recent and Frequent lists.
   - Quick Add, Saved Meals / recipes.
   - **Copy meals from another day:** pick any logged day (recent chips or a date), tick the meals to bring over, keep their meals or put everything into one. *Copy yesterday's meals* stays as a one-tap shortcut on an empty day.
@@ -310,6 +333,12 @@ node --test macros-core.test.js
 Static files: upload the folder to any HTTPS host (e.g. GitHub Pages), open it in Safari or Chrome, and add it to the home screen. Bump `V` in `sw.js` and `BUILD` in `app.js` on each release.
 
 ## Changelog
+
+### v1.9 — 2026-12-03
+- **Multi-select food logging:** tap ＋ on foods (local, online or scanned) to pick several, set each amount on one review screen, log them together.
+- **Week-over-week arrows** on every exercise card, with a detail + projection sheet in the ⋯ menu.
+- **Program templates:** 10 built-in mesocycles (classics, bro split, superhero, women's splits) plus your own saved programs.
+- **Quick workouts** from built-in or saved workout templates, or from scratch; *+ Add exercise* mid-workout.
 
 ### v1.8 — 2026-11-29
 - **Meal planner** (Food → Planner): per-meal targets (even or custom %), auto-filled food options with solved portions, lockable amounts, log a planned meal in one tap.

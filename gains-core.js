@@ -130,28 +130,128 @@ Ab Wheel|Abs|8-15|5`.trim().split('\n');
   const SEED_V = 2;
   const SEED_ADDED = { 2: ['Assisted Pull Up (Machine)', 'Assisted Dip (Machine)'] };
 
-  // name lists for templates (6-day PPL built around DB/cable/machine/Smith so it is joint-friendly)
-  const TEMPLATES = {
-    'PPL 6-day (DB / cable / machine)': [
-      ['Push A', [['Incline Bench Press (Dumbbell)', 3], ['Chest Press (Machine)', 3], ['Shoulder Press (Dumbbell)', 3], ['Lateral Raise (Cable)', 3], ['Overhead Triceps Extension (Cable)', 3], ['Triceps Pushdown (Cable)', 2]]],
-      ['Pull A', [['Lat Pulldown (Cable)', 3], ['Chest Supported Row (Dumbbell)', 3], ['Reverse Fly (Cable)', 3], ['Incline Bicep Curl (Dumbbell)', 3], ['Hammer Curl (Dumbbell)', 2], ['Shrug (Dumbbell)', 2]]],
-      ['Legs A', [['Squat (Smith Machine)', 3], ['Romanian Deadlift (Dumbbell)', 3], ['Leg Extension (Machine)', 3], ['Lying Leg Curl (Machine)', 3], ['Standing Calf Raise (Machine)', 4], ['Crunch (Cable)', 3]]],
-      ['Push B', [['Bench Press (Dumbbell)', 3], ['Chest Fly (Cable)', 3], ['Shoulder Press (Machine)', 2], ['Lateral Raise (Dumbbell)', 4], ['Triceps Extension (Dumbbell)', 3]]],
-      ['Pull B', [['Pull Up', 3], ['Seated Row (Cable)', 3], ['Straight Arm Pulldown (Cable)', 2], ['Face Pull (Cable)', 3], ['Bicep Curl (Cable)', 3], ['Preacher Curl (Machine)', 2]]],
-      ['Legs B', [['Hack Squat (Machine)', 3], ['Hip Thrust (Barbell)', 3], ['Bulgarian Split Squat (Dumbbell)', 2], ['Seated Leg Curl (Machine)', 3], ['Seated Calf Raise (Machine)', 4], ['Hanging Leg Raise', 3]]],
-    ],
-    'Upper / Lower 4-day': [
-      ['Upper A', [['Bench Press (Barbell)', 3], ['Seated Row (Cable)', 3], ['Incline Bench Press (Dumbbell)', 2], ['Lat Pulldown (Cable)', 3], ['Lateral Raise (Cable)', 3], ['Triceps Pushdown (Cable)', 3], ['Bicep Curl (Dumbbell)', 3]]],
-      ['Lower A', [['Squat (Barbell)', 3], ['Romanian Deadlift (Barbell)', 3], ['Leg Extension (Machine)', 3], ['Lying Leg Curl (Machine)', 3], ['Standing Calf Raise (Machine)', 3], ['Crunch (Cable)', 3]]],
-      ['Upper B', [['Overhead Press (Barbell)', 3], ['Pull Up', 3], ['Incline Bench Press (Barbell)', 3], ['Bent Over One Arm Row (Dumbbell)', 3], ['Lateral Raise (Dumbbell)', 3], ['Reverse Fly (Cable)', 3], ['Overhead Triceps Extension (Cable)', 3], ['Incline Bicep Curl (Dumbbell)', 3]]],
-      ['Lower B', [['Hack Squat (Machine)', 3], ['Hip Thrust (Barbell)', 3], ['Leg Extension (Machine)', 2], ['Seated Leg Curl (Machine)', 3], ['Seated Calf Raise (Machine)', 3]]],
-    ],
-    'Full body 3-day': [
-      ['Full A', [['Squat (Barbell)', 3], ['Bench Press (Barbell)', 3], ['Lat Pulldown (Cable)', 3], ['Lateral Raise (Cable)', 3], ['Bicep Curl (Dumbbell)', 2], ['Triceps Pushdown (Cable)', 2]]],
-      ['Full B', [['Romanian Deadlift (Barbell)', 3], ['Overhead Press (Barbell)', 3], ['Seated Row (Cable)', 3], ['Leg Extension (Machine)', 3], ['Standing Calf Raise (Machine)', 3]]],
-      ['Full C', [['Leg Press', 3], ['Incline Bench Press (Dumbbell)', 3], ['Pull Up', 3], ['Lying Leg Curl (Machine)', 3], ['Lateral Raise (Dumbbell)', 3], ['Crunch (Cable)', 3]]],
-    ],
-  };
+  // ---------- program templates (whole mesocycles) ----------
+  /* Items are [exercise name, sets, min?, max?]; names must exist in SEED (tested). Rep ranges default
+     to the library's. prio follows the mesocycle's Priority/Normal/Maintain map (max MAX_PRIO 'P'). */
+  const PROGRAMS = [
+    { id: 'ul4', group: 'Classics', name: 'Upper / Lower 4-day', tag: 'The reliable sedan of splits. Everything twice a week, gets you there every time.', weeks: 5, prio: {},
+      days: [
+        ['Upper A', [['Bench Press (Barbell)', 3], ['Seated Row (Cable)', 3], ['Incline Bench Press (Dumbbell)', 2], ['Lat Pulldown (Cable)', 3], ['Lateral Raise (Cable)', 3], ['Triceps Pushdown (Cable)', 3], ['Bicep Curl (Dumbbell)', 3]]],
+        ['Lower A', [['Squat (Barbell)', 3], ['Romanian Deadlift (Barbell)', 3], ['Leg Extension (Machine)', 3], ['Lying Leg Curl (Machine)', 3], ['Standing Calf Raise (Machine)', 3], ['Crunch (Cable)', 3]]],
+        ['Upper B', [['Overhead Press (Barbell)', 3], ['Pull Up', 3], ['Incline Bench Press (Barbell)', 3], ['Bent Over One Arm Row (Dumbbell)', 3], ['Lateral Raise (Dumbbell)', 3], ['Reverse Fly (Cable)', 3], ['Overhead Triceps Extension (Cable)', 3], ['Incline Bicep Curl (Dumbbell)', 3]]],
+        ['Lower B', [['Hack Squat (Machine)', 3], ['Hip Thrust (Barbell)', 3], ['Leg Extension (Machine)', 2], ['Seated Leg Curl (Machine)', 3], ['Seated Calf Raise (Machine)', 3]]],
+      ] },
+    { id: 'ppl6', group: 'Classics', name: 'Push / Pull / Legs 6-day', tag: 'Everything twice a week, built on dumbbells, cables and machines so your joints stay friendly. Bring snacks.', weeks: 5, prio: {},
+      days: [
+        ['Push A', [['Incline Bench Press (Dumbbell)', 3], ['Chest Press (Machine)', 3], ['Shoulder Press (Dumbbell)', 3], ['Lateral Raise (Cable)', 3], ['Overhead Triceps Extension (Cable)', 3], ['Triceps Pushdown (Cable)', 2]]],
+        ['Pull A', [['Lat Pulldown (Cable)', 3], ['Chest Supported Row (Dumbbell)', 3], ['Reverse Fly (Cable)', 3], ['Incline Bicep Curl (Dumbbell)', 3], ['Hammer Curl (Dumbbell)', 2], ['Shrug (Dumbbell)', 2]]],
+        ['Legs A', [['Squat (Smith Machine)', 3], ['Romanian Deadlift (Dumbbell)', 3], ['Leg Extension (Machine)', 3], ['Lying Leg Curl (Machine)', 3], ['Standing Calf Raise (Machine)', 4], ['Crunch (Cable)', 3]]],
+        ['Push B', [['Bench Press (Dumbbell)', 3], ['Chest Fly (Cable)', 3], ['Shoulder Press (Machine)', 2], ['Lateral Raise (Dumbbell)', 4], ['Triceps Extension (Dumbbell)', 3]]],
+        ['Pull B', [['Pull Up', 3], ['Seated Row (Cable)', 3], ['Straight Arm Pulldown (Cable)', 2], ['Face Pull (Cable)', 3], ['Bicep Curl (Cable)', 3], ['Preacher Curl (Machine)', 2]]],
+        ['Legs B', [['Hack Squat (Machine)', 3], ['Hip Thrust (Barbell)', 3], ['Bulgarian Split Squat (Dumbbell)', 2], ['Seated Leg Curl (Machine)', 3], ['Seated Calf Raise (Machine)', 4], ['Hanging Leg Raise', 3]]],
+      ] },
+    { id: 'ppl3', group: 'Classics', name: 'Push / Pull / Legs 3-day', tag: 'Each muscle once a week with real volume. A great on-ramp, or a busy-season maintenance block.', weeks: 5, prio: {},
+      days: [
+        ['Push', [['Bench Press (Barbell)', 3], ['Incline Bench Press (Dumbbell)', 3], ['Shoulder Press (Dumbbell)', 3], ['Lateral Raise (Cable)', 4], ['Triceps Pushdown (Cable)', 3], ['Overhead Triceps Extension (Cable)', 2]]],
+        ['Pull', [['Pull Up', 3], ['Seated Row (Cable)', 3], ['Chest Supported Row (Dumbbell)', 3], ['Face Pull (Cable)', 3], ['Bicep Curl (Barbell)', 3], ['Hammer Curl (Dumbbell)', 2]]],
+        ['Legs', [['Squat (Barbell)', 3], ['Romanian Deadlift (Barbell)', 3], ['Leg Press', 3], ['Lying Leg Curl (Machine)', 3], ['Standing Calf Raise (Machine)', 4], ['Hanging Leg Raise', 3]]],
+      ] },
+    { id: 'fb3', group: 'Classics', name: 'Full Body 3-day', tag: 'Hit everything three times a week. Efficient, effective, mildly sweaty.', weeks: 5, prio: {},
+      days: [
+        ['Full A', [['Squat (Barbell)', 3], ['Bench Press (Barbell)', 3], ['Lat Pulldown (Cable)', 3], ['Lateral Raise (Cable)', 3], ['Bicep Curl (Dumbbell)', 2], ['Triceps Pushdown (Cable)', 2]]],
+        ['Full B', [['Romanian Deadlift (Barbell)', 3], ['Overhead Press (Barbell)', 3], ['Seated Row (Cable)', 3], ['Leg Extension (Machine)', 3], ['Standing Calf Raise (Machine)', 3]]],
+        ['Full C', [['Leg Press', 3], ['Incline Bench Press (Dumbbell)', 3], ['Pull Up', 3], ['Lying Leg Curl (Machine)', 3], ['Lateral Raise (Dumbbell)', 3], ['Crunch (Cable)', 3]]],
+      ] },
+    { id: 'fb2', group: 'Classics', name: 'Minimalist 2-day', tag: 'Busy-life edition. Two full-body sessions that still move the needle.', weeks: 5, prio: {},
+      days: [
+        ['Full A', [['Squat (Barbell)', 3], ['Bench Press (Barbell)', 3], ['Lat Pulldown (Cable)', 3], ['Romanian Deadlift (Dumbbell)', 2], ['Lateral Raise (Dumbbell)', 3], ['Bicep Curl (Dumbbell)', 2], ['Triceps Pushdown (Cable)', 2]]],
+        ['Full B', [['Leg Press', 3], ['Overhead Press (Barbell)', 3], ['Seated Row (Cable)', 3], ['Lying Leg Curl (Machine)', 3], ['Incline Bench Press (Dumbbell)', 2], ['Lateral Raise (Cable)', 2], ['Standing Calf Raise (Machine)', 3]]],
+      ] },
+    { id: 'bro5', group: 'Aesthetics', name: 'Bro Split 5-day', tag: 'One muscle a day, absolutely cooked. International Chest Day is Monday. Everyone knows this.', weeks: 5, prio: {},
+      days: [
+        ['Chest', [['Bench Press (Barbell)', 4], ['Incline Bench Press (Dumbbell)', 3], ['Chest Press (Machine)', 3], ['Chest Fly (Cable)', 3]]],
+        ['Back', [['Pull Up', 3], ['Bent Over Row (Barbell)', 3], ['Lat Pulldown (Cable)', 3], ['Seated Row (Cable)', 3], ['Shrug (Dumbbell)', 3]]],
+        ['Shoulders', [['Overhead Press (Barbell)', 3], ['Lateral Raise (Dumbbell)', 4], ['Lateral Raise (Cable)', 3], ['Reverse Fly (Cable)', 3], ['Face Pull (Cable)', 3]]],
+        ['Legs', [['Squat (Barbell)', 4], ['Leg Press', 3], ['Romanian Deadlift (Barbell)', 3], ['Leg Extension (Machine)', 3], ['Lying Leg Curl (Machine)', 3], ['Standing Calf Raise (Machine)', 4]]],
+        ['Arms', [['Close Grip Bench Press (Barbell)', 3], ['Bicep Curl (Barbell)', 3], ['Skullcrusher (Barbell)', 3], ['Incline Bicep Curl (Dumbbell)', 3], ['Triceps Pushdown (Cable)', 3], ['Hammer Curl (Dumbbell)', 3], ['Crunch (Cable)', 3]]],
+      ] },
+    { id: 'hero5', group: 'Aesthetics', name: 'Superhero 5-day', tag: 'Boulder shoulders, a V-taper you could land a plane on, upper chest for the costume, and legs so the cape hangs right.', weeks: 6,
+      prio: { 'Side Delts': 'P', Back: 'P', Chest: 'P' },
+      days: [
+        ['Chest & Delts', [['Incline Bench Press (Barbell)', 4], ['Incline Bench Press (Dumbbell)', 3], ['Chest Fly (Cable)', 3], ['Lateral Raise (Dumbbell)', 4], ['Triceps Pushdown (Cable)', 3]]],
+        ['Back Width', [['Pull Up', 4], ['Lat Pulldown (Cable)', 3], ['Chest Supported Row (Dumbbell)', 3], ['Face Pull (Cable)', 3], ['Bicep Curl (Cable)', 3]]],
+        ['Legs', [['Squat (Barbell)', 4], ['Romanian Deadlift (Barbell)', 3], ['Leg Extension (Machine)', 3], ['Seated Leg Curl (Machine)', 3], ['Standing Calf Raise (Machine)', 4], ['Hanging Leg Raise', 3]]],
+        ['Shoulders & Arms', [['Shoulder Press (Dumbbell)', 3], ['Lateral Raise (Cable)', 4], ['Reverse Fly (Cable)', 3], ['Incline Bicep Curl (Dumbbell)', 3], ['Overhead Triceps Extension (Cable)', 3], ['Hammer Curl (Dumbbell)', 2]]],
+        ['Upper Pump', [['Bench Press (Dumbbell)', 3], ['Seated Row (Cable)', 3], ['Lateral Raise (Machine)', 4], ['Shrug (Dumbbell)', 3], ['Preacher Curl (Machine)', 2], ['Triceps Extension (Dumbbell)', 2]]],
+      ] },
+    { id: 'glute4', group: "Women's splits", name: 'Glute Builder 4-day', tag: 'Glutes three times a week, upper body twice. Built to pass the jeans test.', weeks: 5,
+      prio: { Glutes: 'P', Hamstrings: 'P' },
+      days: [
+        ['Glutes & Hamstrings', [['Hip Thrust (Barbell)', 4], ['Romanian Deadlift (Barbell)', 3], ['Seated Leg Curl (Machine)', 3], ['Hip Abduction (Machine)', 3]]],
+        ['Upper A', [['Lat Pulldown (Cable)', 3], ['Shoulder Press (Dumbbell)', 3], ['Seated Row (Cable)', 3], ['Lateral Raise (Dumbbell)', 3], ['Triceps Pushdown (Cable)', 2], ['Bicep Curl (Dumbbell)', 2]]],
+        ['Glutes & Quads', [['Bulgarian Split Squat (Dumbbell)', 3], ['Squat (Smith Machine)', 3], ['Glute Kickback (Cable)', 3], ['Leg Extension (Machine)', 3], ['Standing Calf Raise (Machine)', 3]]],
+        ['Upper B + Glutes', [['Incline Bench Press (Dumbbell)', 3], ['Chest Supported Row (Dumbbell)', 3], ['Lateral Raise (Cable)', 3], ['Face Pull (Cable)', 3], ['Hip Thrust (Barbell)', 3], ['Back Extension', 2]]],
+      ] },
+    { id: 'hourglass5', group: "Women's splits", name: 'Hourglass 5-day', tag: 'Wider shoulders and back, rounder glutes, and no heavy oblique work, so the waist stays snatched.', weeks: 5,
+      prio: { Glutes: 'P', 'Side Delts': 'P', Back: 'P' },
+      days: [
+        ['Glutes', [['Hip Thrust (Barbell)', 4], ['Romanian Deadlift (Dumbbell)', 3], ['Hip Abduction (Machine)', 3], ['Lying Leg Curl (Machine)', 3], ['Standing Calf Raise (Machine)', 3]]],
+        ['Back & Delts', [['Lat Pulldown (Cable)', 3], ['Seated Row (Cable)', 3], ['Shoulder Press (Dumbbell)', 3], ['Lateral Raise (Cable)', 4], ['Reverse Fly (Cable)', 2]]],
+        ['Quads & Glutes', [['Squat (Smith Machine)', 3], ['Bulgarian Split Squat (Dumbbell)', 3], ['Glute Kickback (Cable)', 3], ['Leg Extension (Machine)', 3]]],
+        ['Upper', [['Assisted Pull Up (Machine)', 3], ['Incline Bench Press (Dumbbell)', 3], ['Chest Supported Row (Dumbbell)', 3], ['Lateral Raise (Dumbbell)', 4], ['Triceps Pushdown (Cable)', 2], ['Bicep Curl (Cable)', 2]]],
+        ['Glute Pump', [['Hip Thrust (Barbell)', 3], ['Back Extension', 3], ['Seated Leg Curl (Machine)', 3], ['Crunch (Cable)', 3]]],
+      ] },
+    { id: 'sculpt3', group: "Women's splits", name: 'Full Body Sculpt 3-day', tag: 'Three days, everything trained, with a little extra love for glutes and shoulders.', weeks: 5,
+      prio: { Glutes: 'P' },
+      days: [
+        ['Sculpt A', [['Squat (Smith Machine)', 3], ['Hip Thrust (Barbell)', 3], ['Lat Pulldown (Cable)', 3], ['Shoulder Press (Dumbbell)', 3], ['Lateral Raise (Cable)', 2], ['Triceps Pushdown (Cable)', 2]]],
+        ['Sculpt B', [['Romanian Deadlift (Dumbbell)', 3], ['Leg Press', 3], ['Incline Bench Press (Dumbbell)', 3], ['Seated Row (Cable)', 3], ['Hip Abduction (Machine)', 3], ['Bicep Curl (Dumbbell)', 2]]],
+        ['Sculpt C', [['Bulgarian Split Squat (Dumbbell)', 3], ['Seated Leg Curl (Machine)', 3], ['Chest Supported Row (Dumbbell)', 3], ['Lateral Raise (Dumbbell)', 3], ['Glute Kickback (Cable)', 3], ['Crunch (Cable)', 2]]],
+      ] },
+  ];
+  /** legacy shape: { name: [[day, items]] } */
+  const TEMPLATES = Object.fromEntries(PROGRAMS.map(p => [p.name, p.days]));
+
+  // ---------- single-workout templates (quick workouts, outside the mesocycle) ----------
+  /* rest: seconds between sets for this workout (overrides the exercise default for the session). */
+  const WORKOUTS = [
+    { id: 'upper', group: 'Splits', name: 'Upper', tag: 'Chest, back, delts and arms in one tidy hour.',
+      items: [['Bench Press (Dumbbell)', 3], ['Seated Row (Cable)', 3], ['Shoulder Press (Dumbbell)', 2], ['Lat Pulldown (Cable)', 3], ['Lateral Raise (Cable)', 3], ['Triceps Pushdown (Cable)', 2], ['Bicep Curl (Dumbbell)', 2]] },
+    { id: 'lower', group: 'Splits', name: 'Lower', tag: 'Squat, hinge, curl, calves. Stairs will be a negotiation tomorrow.',
+      items: [['Squat (Barbell)', 3], ['Romanian Deadlift (Barbell)', 3], ['Leg Press', 2], ['Lying Leg Curl (Machine)', 3], ['Standing Calf Raise (Machine)', 3], ['Crunch (Cable)', 2]] },
+    { id: 'push', group: 'Splits', name: 'Push', tag: 'Chest, shoulders, triceps. The fun one.',
+      items: [['Bench Press (Barbell)', 3], ['Incline Bench Press (Dumbbell)', 3], ['Shoulder Press (Machine)', 2], ['Lateral Raise (Dumbbell)', 3], ['Triceps Pushdown (Cable)', 3], ['Overhead Triceps Extension (Cable)', 2]] },
+    { id: 'pull', group: 'Splits', name: 'Pull', tag: 'Back and biceps. Posture, but make it jacked.',
+      items: [['Pull Up', 3], ['Seated Row (Cable)', 3], ['Chest Supported Row (Dumbbell)', 2], ['Face Pull (Cable)', 3], ['Bicep Curl (Barbell)', 3], ['Hammer Curl (Dumbbell)', 2]] },
+    { id: 'legs', group: 'Splits', name: 'Legs (no skipping)', tag: 'Quads, hamstrings, glutes, calves. Friends don’t let friends skip it.',
+      items: [['Hack Squat (Machine)', 3], ['Romanian Deadlift (Dumbbell)', 3], ['Leg Extension (Machine)', 3], ['Seated Leg Curl (Machine)', 3], ['Hip Thrust (Barbell)', 2], ['Seated Calf Raise (Machine)', 3]] },
+    { id: 'pool', group: 'Short on time', name: 'Pool Party Pump', tag: '30 minutes until the pool party. Chest, delts, arms, abs: high reps, short rests, maximum pump, zero leg day.', rest: 45,
+      items: [['Bench Press (Dumbbell)', 3, 12, 15], ['Chest Fly (Cable)', 2, 15, 20], ['Lateral Raise (Dumbbell)', 3, 15, 20], ['Bicep Curl (Cable)', 2, 12, 15], ['Triceps Pushdown (Cable)', 2, 12, 15], ['Crunch (Cable)', 2, 15, 20]] },
+    { id: 'express', group: 'Short on time', name: 'Full Body Express', tag: 'Five lifts, about half an hour, every major muscle touched. For when the calendar wins.', rest: 75,
+      items: [['Leg Press', 3], ['Bench Press (Dumbbell)', 3], ['Lat Pulldown (Cable)', 3], ['Romanian Deadlift (Dumbbell)', 2], ['Lateral Raise (Cable)', 2]] },
+    { id: 'arms', group: 'Specials', name: 'Arm Farm', tag: 'Biceps, triceps, forearms. Sleeves are optional. Sleeves are, frankly, a problem.', rest: 60,
+      items: [['Close Grip Bench Press (Barbell)', 3], ['Bicep Curl (Barbell)', 3], ['Overhead Triceps Extension (Cable)', 3], ['Incline Bicep Curl (Dumbbell)', 3], ['Triceps Pushdown (Cable)', 2], ['Hammer Curl (Dumbbell)', 2], ['Reverse Curl (Barbell)', 2]] },
+    { id: 'glutes', group: 'Specials', name: 'Glute Day', tag: 'Thrust, split squat, hinge, abduct. Built to pass the jeans test.',
+      items: [['Hip Thrust (Barbell)', 4], ['Bulgarian Split Squat (Dumbbell)', 3], ['Romanian Deadlift (Dumbbell)', 3], ['Hip Abduction (Machine)', 3], ['Glute Kickback (Cable)', 2]] },
+    { id: 'hotel', group: 'Specials', name: 'Hotel Gym', tag: 'Dumbbells only. A rack of dumbbells and one sad treadmill is enough.', rest: 90,
+      items: [['Bench Press (Dumbbell)', 3], ['Bent Over One Arm Row (Dumbbell)', 3], ['Bulgarian Split Squat (Dumbbell)', 3], ['Romanian Deadlift (Dumbbell)', 3], ['Shoulder Press (Dumbbell)', 2], ['Lateral Raise (Dumbbell)', 2], ['Bicep Curl (Dumbbell)', 2], ['Triceps Extension (Dumbbell)', 2]] },
+  ];
+  /** Rough session length in minutes: each working set ~40 s of work plus the rest after it. */
+  function estMinutes(items, rest, restOf) {
+    let s = 0;
+    for (const it of items || []) { const r = Number.isFinite(rest) && rest > 0 ? rest : restOf ? restOf(it) : 120; s += (+it.sets || 0) * (40 + r); }
+    return Math.max(5, Math.round(s / 60 / 5) * 5);
+  }
+  /** Template item -> plan item. Name-based items (built-ins) resolve against `byName`; missing
+   * names are returned in `missing` so the caller can re-add them from the seed library. */
+  function resolveItem(raw, byName) {
+    if (Array.isArray(raw)) {
+      const [name, sets, min, max] = raw, ex = byName[name];
+      if (!ex) return { missing: name };
+      return { exId: ex.id, sets: sets || 3, min: min || ex.min, max: max || ex.max };
+    }
+    return raw && raw.exId ? { exId: raw.exId, sets: raw.sets || 3, min: raw.min, max: raw.max } : null;
+  }
 
   // ---------- math ----------
   const e1rm = (w, r) => (!(r > 0) || r > 20) ? 0 : (w > 0 ? w * (1 + r / 30) : 0);
@@ -251,6 +351,51 @@ Ab Wheel|Abs|8-15|5`.trim().split('\n');
     const w = fix(roundTo(e1 / (1 + (reps + rir) / 30), step));
     return w > 0 ? { w, reps, e1: fix(e1), n: e1s.length } : null;
   }
+
+  // ---------- week over week ----------
+  /** Summary of one performance of a movement. o: {mode, bw} (load type + bodyweight then).
+   * e1 = best working-set e1RM on load moved · top = heaviest working set (as logged) ·
+   * reps / vol (load moved × reps) over hard sets · n = hard sets. */
+  function perfSummary(sets, o) {
+    o = o || {}; const L = o.mode || 'ext', bw = +o.bw || 0;
+    const hard = (sets || []).filter(s => s.done !== false && isHard(s) && +s.r > 0), work = hard.filter(isWork);
+    let e1 = 0, top = null;
+    for (const s of work) {
+      const v = e1rm(effW(s.w, L, bw), +s.r); if (v > e1) e1 = v;
+      const m = effW(s.w, L, bw); if (!top || m > top.m || (m === top.m && +s.r > top.r)) top = { w: +s.w || 0, r: +s.r, m };
+    }
+    return { e1: fix(e1), top: top ? { w: top.w, r: top.r } : null, reps: hard.reduce((a, s) => a + (+s.r || 0), 0),
+      vol: Math.round(hard.reduce((a, s) => a + effW(s.w, L, bw) * (+s.r || 0), 0)), n: hard.length, reps1: hard.map(s => +s.r || 0) };
+  }
+  /** Compare two summaries. Strength (best e1RM) when both have load; otherwise reps over the sets
+   * both performances share (bodyweight work with no weigh-in). Within ±0.5% counts as level.
+   * -> {dir: 'up'|'flat'|'down', basis: 'e1'|'reps', pct, diff} or null */
+  function wowCompare(prev, cur) {
+    if (!prev || !cur || !prev.n || !cur.n) return null;
+    if (prev.e1 > 0 && cur.e1 > 0) {
+      const pct = Math.round((cur.e1 / prev.e1 - 1) * 1000) / 10;
+      return { dir: pct >= 0.5 ? 'up' : pct <= -0.5 ? 'down' : 'flat', basis: 'e1', pct, diff: fix(cur.e1 - prev.e1) };
+    }
+    const k = Math.min(prev.reps1.length, cur.reps1.length), sum = (a) => a.slice(0, k).reduce((x, y) => x + y, 0);
+    const a = sum(prev.reps1), b = sum(cur.reps1); if (!a) return null;
+    return { dir: b > a ? 'up' : b < a ? 'down' : 'flat', basis: 'reps', pct: Math.round((b / a - 1) * 1000) / 10, diff: b - a };
+  }
+  /** Least-squares e1RM trend over chronological points [{t, e1}] (needs 3+ points spanning 6+ days).
+   * The weekly rate is clamped to ±5% so a lucky week can't project a world record.
+   * -> {perWeek (e1 units), pct (% / week), base (fitted value at the last point), at(weeks)} */
+  function e1Trend(pts) {
+    pts = (pts || []).filter(p => p.e1 > 0).sort((a, b) => a.t - b.t);
+    if (pts.length < 3 || pts[pts.length - 1].t - pts[0].t < 6 * 864e5) return null;
+    const t0 = pts[pts.length - 1].t, xs = pts.map(p => (p.t - t0) / WEEK), ys = pts.map(p => p.e1);
+    const mx = xs.reduce((a, b) => a + b, 0) / xs.length, my = ys.reduce((a, b) => a + b, 0) / ys.length;
+    let num = 0, den = 0; xs.forEach((x, i) => { num += (x - mx) * (ys[i] - my); den += (x - mx) ** 2; });
+    if (!den) return null;
+    const base = my - (num / den) * mx;                                   // fitted value at the newest point (x = 0)
+    const lim = base * 0.05, perWeek = clamp(num / den, -lim, lim);
+    return { perWeek: fix(perWeek), pct: Math.round(perWeek / base * 1000) / 10, base: fix(base), at: (w) => fix(base + perWeek * w) };
+  }
+  /** Weight that puts `reps` reps at `rir` in reserve for a given e1RM (Epley inverse). */
+  const weightFor = (e1, reps, rir, inc) => fix(roundTo(e1 / (1 + (reps + (rir || 0)) / 30), inc > 0 ? inc : 5));
 
 
   // ---------- warm-up calculator ----------
@@ -621,6 +766,6 @@ Ab Wheel|Abs|8-15|5`.trim().split('\n');
     return rows.join('\n') + '\n';
   }
 
-  const api = { LOADS, inferLoad, effW, fromEff, SET_TYPES, isWork, isHard, SEED_V, SEED_ADDED, WARMUP_SCHEMES, warmups, FB_Q, fbComplete, volumeDelta, distributeSets, weeklyCeiling, addRoom, sessionCap, SESSION_MAX, MAX_PRIO, OVERLAP, indirectSets, directTarget, directTargets, effectiveVolume, nextPrio, prioCount, clamp, TYPES, inferType, MUSCLES, VOL, UPPER, LOWER, DAY_ORDER, weeklyTarget, buildSplit, chunkSets, generatePlan, planVolume, missingMuscles, TEMPLATES, uid, seedExercises, e1rm, roundTo, bump, isDeload, rirFor, plannedSets, suggest, recommend, REC_WEIGHTS, bestE1, hardSetsByMuscle, exerciseSeries, muscleIndex, stalled, toCSV, CSV_COLS, fmtDate, fmtDur, WEEK };
+  const api = { LOADS, inferLoad, effW, fromEff, SET_TYPES, isWork, isHard, SEED_V, SEED_ADDED, WARMUP_SCHEMES, warmups, FB_Q, fbComplete, volumeDelta, distributeSets, weeklyCeiling, addRoom, sessionCap, SESSION_MAX, MAX_PRIO, OVERLAP, indirectSets, directTarget, directTargets, effectiveVolume, nextPrio, prioCount, clamp, TYPES, inferType, MUSCLES, VOL, UPPER, LOWER, DAY_ORDER, weeklyTarget, buildSplit, chunkSets, generatePlan, planVolume, missingMuscles, TEMPLATES, PROGRAMS, WORKOUTS, estMinutes, resolveItem, perfSummary, wowCompare, e1Trend, weightFor, uid, seedExercises, e1rm, roundTo, bump, isDeload, rirFor, plannedSets, suggest, recommend, REC_WEIGHTS, bestE1, hardSetsByMuscle, exerciseSeries, muscleIndex, stalled, toCSV, CSV_COLS, fmtDate, fmtDur, WEEK };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.GCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

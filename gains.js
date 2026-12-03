@@ -22,6 +22,8 @@
     more: '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>',
     fire: '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21c-3.9 0-7-2.7-7-6.5 0-3 2-4.9 3.5-6.5.3 1.6 1.2 2.6 2.3 3C10.4 8 12 5 15 3c-.4 2.6.6 4.4 2 6 1.2 1.4 2 3 2 5.3C19 18.2 15.9 21 12 21z"/></svg>',
     clock: '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9.5 2.5h5"/></svg>',
+    trend: '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19h16M5 15l4.5-4.5 3.5 3 6-7"/><path d="M15.5 6.5H19V10"/></svg>',
+    bolt: '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2.5L4.5 13.5H11l-1 8 8.5-11H12l1-8z"/></svg>',
     trash: '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>',
   };
   const brandBar = (right) => Shell.topbar(right);
@@ -29,6 +31,7 @@
   // ---------- state ----------
   function fresh() {
     return { v: 1, settings: { unit: 'lb', trigger: 'exceed', dropBelow: false, rest: 120, warm: 'std' }, exercises: C.seedExercises(), mesos: [], activeMesoId: null, sessions: [], active: null, lastBackup: null,
+      programs: [], wtemplates: [],   // your saved mesocycle templates / single-workout templates
       seedV: C.SEED_V, lbStored: true };
   }
   /** Normalize any stored or restored state to the current schema. */
@@ -54,6 +57,8 @@
     const have = new Set(m.exercises.map(e => e.name)), seeds = C.seedExercises();
     for (let v = (j.seedV || 1) + 1; v <= C.SEED_V; v++) (C.SEED_ADDED[v] || []).forEach(n => { const e = seeds.find(x => x.name === n); if (e && !have.has(n)) m.exercises.push(e); });
     m.seedV = C.SEED_V;
+    if (!Array.isArray(m.programs)) m.programs = [];
+    if (!Array.isArray(m.wtemplates)) m.wtemplates = [];
     return m;
   }
   function load(j) {
@@ -62,7 +67,7 @@
   }
   let S = load(Shell.part('gains'));
   function save() { Shell.save(); }
-  const ui = { tab: 'train', wiz: null, draft: null, modal: null, scope: 'meso', pf: 'all', pw: null, exSel: '', openSess: null, histAll: false, tipHidden: false };
+  const ui = { tab: 'train', wiz: null, draft: null, wdraft: null, tk: 'prog', modal: null, scope: 'meso', pf: 'all', pw: null, exSel: '', openSess: null, histAll: false, tipHidden: false };
   let EX = {}; function reindex() { EX = Object.fromEntries(S.exercises.map(e => [e.id, e])); } reindex();
   const activeMeso = () => S.mesos.find(m => m.id === S.activeMesoId && !m.ended) || null;
   const prioOf = (m, muscle) => (m && m.prio && m.prio[muscle]) || 'N';
@@ -114,6 +119,8 @@
   const TLBL = { W: 'W', D: 'D', M: 'M', F: 'F' };
   const setStr = (sets) => sets.filter(x => x.done && x.t !== 'W').map(x => (x.t ? x.t + ' ' : '') + fw(x.w) + '×' + x.r + (Number.isFinite(x.rir) ? ' (' + x.rir + ')' : '')).join(', ');
   const restOf = (ex) => (ex && Number.isFinite(ex.rest)) ? ex.rest : S.settings.rest;
+  /** rest for a movement in the open workout: a quick-workout template's rest wins, then the exercise's, then the default */
+  const itRest = (it) => (it && Number.isFinite(it.rest)) ? it.rest : restOf(it && EX[it.exId]);
   const mmss = (sec) => Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
   function lastMeso() { return [...S.mesos].sort((x, y) => y.start - x.start)[0] || null; }
   function lastRanges() {
@@ -121,22 +128,27 @@
     m.days.forEach(d => d.items.forEach(it => { out[it.exId] = { min: it.min, max: it.max }; }));
     return out;
   }
+  /** One movement of a workout. m = its mesocycle, or null for a quick workout (dayId 'q:<template>'
+   * then keys progression to the last time you ran that template; null dayId = no slot history). */
   function buildItem(m, week, exId, tmpl, dayId) {
-    const ex = EX[exId], n = C.plannedSets(tmpl.sets, prioOf(m, ex.muscle), week, m);
+    const ex = EX[exId], n = m ? C.plannedSets(tmpl.sets, prioOf(m, ex.muscle), week, m) : Math.max(1, +tmpl.sets || 3);
     const L = loadOf(ex), bw = curBW();
-    const prev = sameDayPrev(exId, m.id, dayId, tmpl.pid);
+    const prev = dayId ? sameDayPrev(exId, m ? m.id : null, dayId, tmpl.pid) : null;
     // recommendation runs on load actually moved (bodyweight at the time of each session), then converts back
     const hist = instances(exId, 50).map(x => ({ sets: x.sets.map(st => Object.assign({}, st, { w: C.effW(st.w, L, bwAt(x.s.start)) })) }));
     let rec = (L === 'ext' || bw > 0) ? C.recommend(hist, { min: tmpl.min, max: tmpl.max }, { rir: 2, inc: ex.inc }) : null;
     if (rec && L !== 'ext') rec = Object.assign({}, rec, { w: C.fromEff(rec.w, L, bw, ex.inc) });
-    const sg = C.suggest({ min: tmpl.min, max: tmpl.max }, prev && prev.it.sets, { n, rir: 2, deload: C.isDeload(m, week), trigger: S.settings.trigger, dropBelow: S.settings.dropBelow, inc: ex.inc, rec, load: L, bw });
-    const other = prev ? null : lastAny(exId);
+    const sg = C.suggest({ min: tmpl.min, max: tmpl.max }, prev && prev.it.sets, { n, rir: 2, deload: !!m && C.isDeload(m, week), trigger: S.settings.trigger, dropBelow: S.settings.dropBelow, inc: ex.inc, rec, load: L, bw });
+    const other = prev ? null : lastAny(exId), ref = prev || other;
     // carry set types forward by position (e.g. last set as a drop set); drop/myo sets keep last week's numbers
     const pw = prev ? prev.it.sets.filter(x => x.done && x.t !== 'W') : [];
     return { exId, pid: tmpl.pid || null, min: tmpl.min, max: tmpl.max, mode: sg.mode, from: sg.from, to: sg.to, base: tmpl.sets, note: '',
       rec: rec ? { w: rec.w, reps: rec.reps, n: rec.n } : null,
       prev: prev ? setStr(prev.it.sets) : other ? setStr(other.it.sets) : '',
       prevFrom: !prev && other ? other.s.name : '',
+      // last comparable performance, for the week-over-week arrow (slot = same workout slot)
+      last: ref ? { t: ref.s.start, name: ref.s.name, slot: !!prev, bw: bwAt(ref.s.start), sets: ref.it.sets.filter(x => x.done && x.t !== 'W').map(x => ({ w: x.w, r: x.r, rir: x.rir, t: x.t || '' })) } : null,
+      rest: Number.isFinite(tmpl.rest) && tmpl.rest > 0 ? tmpl.rest : undefined,
       sets: sg.sets.map((st, j) => {
         const t = (pw[j] && pw[j].t) || '', keep = (t === 'D' || t === 'M') && sg.mode !== 'deload';
         return { w: keep ? pw[j].w : st.w, r: keep ? pw[j].r : st.r, rir: '', done: false, t };
@@ -154,6 +166,76 @@
     }
     S.lastBackup = Date.now(); save();
   }
+  // ---------- week over week ----------
+  /** {prev, cur, cmp} for a movement in the open workout: last comparable performance vs. the sets checked off so far. */
+  function wowOf(it) {
+    const ex = EX[it.exId]; if (!ex || !it.last || !it.last.sets.length) return null;
+    const L = loadOf(ex);
+    const prev = C.perfSummary(it.last.sets, { mode: L, bw: it.last.bw });
+    const cur = C.perfSummary(it.sets.filter(x => x.done), { mode: L, bw: curBW() });
+    return { prev, cur, cmp: cur.n ? C.wowCompare(prev, cur) : null };
+  }
+  const ARW = { up: '▲', flat: '▶', down: '▼' };
+  const WOW_LINES = ['▲ Ahead of last time', '▲ Past self: outlifted', '▲ New high water mark', '▲ The arrow goes up', '▲ Progressive overload, baby'];
+  /** "last week" when it's the same workout slot about a week ago, otherwise the date */
+  function lastLbl(last) { const d = (Date.now() - last.t) / 864e5; return last.slot && d >= 4 && d <= 10 ? 'last week' : dstr(last.t); }
+  const cmpTxt = (c) => c.basis === 'e1' ? (c.dir === 'flat' ? 'level' : (c.pct > 0 ? '+' : '') + c.pct + '%') : (c.diff > 0 ? '+' : '') + c.diff + ' reps';
+  /** Arrow pill on a workout card: live vs. last time once a set is checked off, before that the planned move. */
+  function wowPill(it, i) {
+    const ex = EX[it.exId]; if (!ex) return '';
+    const w = wowOf(it), tap = `onclick="event.stopPropagation();G.wowOpen(${i})"`;
+    if (w && w.cmp) return `<span class="wow ${w.cmp.dir}" ${tap} title="vs ${esc(lastLbl(it.last))}">${ARW[w.cmp.dir]} ${cmpTxt(w.cmp)}</span>`;
+    const asst = loadOf(ex) === 'assist', d = Math.abs((+it.to || 0) - (+it.from || 0));
+    if (it.mode === 'up') return `<span class="wow plan up" ${tap}>▲ ${asst ? '−' + fw(d) + ' assist' : '+' + fw(d) + ' ' + Shell.uW()}</span>`;
+    if (it.mode === 'down') return `<span class="wow plan down" ${tap}>▼ ${asst ? '+' + fw(d) + ' assist' : '−' + fw(d) + ' ' + Shell.uW()}</span>`;
+    if (it.mode === 'hold') return `<span class="wow plan flat" ${tap}>▶ beat reps</span>`;
+    if (it.mode === 'deload') return `<span class="wow plan flat" ${tap}>deload</span>`;
+    return w ? '' : `<span class="wow plan new" ${tap}>new</span>`;
+  }
+  function wowSub(it) {
+    const w = wowOf(it); if (!w) return 'First time on this one: today sets the baseline';
+    return (w.cmp ? `${ARW[w.cmp.dir]} ${cmpTxt(w.cmp)} vs ${lastLbl(it.last)}` : `Last: ${setStr(it.last.sets.map(x => Object.assign({ done: true }, x)))}`) + ' · details & projection';
+  }
+
+  // ---------- templates ----------
+  const findW = (id) => S.wtemplates.find(t => t.id === id) || C.WORKOUTS.find(t => t.id === id) || null;
+  const findP = (id) => S.programs.find(t => t.id === id) || C.PROGRAMS.find(t => t.id === id) || null;
+  const isMine = (t) => !!(t && (S.wtemplates.indexOf(t) >= 0 || S.programs.indexOf(t) >= 0));
+  const daysOf = (p) => p.days.map(d => Array.isArray(d) ? { name: d[0], items: d[1] } : d);
+  /** Template items -> plan items against the library. Built-ins re-add any seed exercise you had deleted. */
+  function resolveItems(list) {
+    const byName = Object.fromEntries(S.exercises.map(e => [e.name, e])); let seeds = null, added = false;
+    const out = [];
+    for (const raw of list || []) {
+      let r = C.resolveItem(raw, byName);
+      if (r && r.missing) {
+        seeds = seeds || C.seedExercises(); const e = seeds.find(x => x.name === r.missing);
+        if (!e) continue;
+        const ne = Object.assign({}, e); if (EX[ne.id]) ne.id = 'x' + C.uid();
+        S.exercises.push(ne); byName[ne.name] = ne; EX[ne.id] = ne; added = true; r = C.resolveItem(raw, byName);
+      }
+      if (r && r.exId && EX[r.exId]) out.push(r);
+    }
+    if (added) reindex();
+    return out;
+  }
+  /** Display rows for a template without touching the library: {name, muscle, sets, min, max} */
+  function itemRows(list) {
+    const byName = Object.fromEntries(C.seedExercises().concat(S.exercises).map(e => [e.name, e]));
+    return (list || []).map(raw => {
+      if (Array.isArray(raw)) { const e = byName[raw[0]] || { min: 8, max: 12, muscle: '' }; return { name: raw[0], muscle: e.muscle, sets: raw[1], min: raw[2] || e.min, max: raw[3] || e.max }; }
+      const e = EX[raw.exId]; return e ? { name: e.name, muscle: e.muscle, sets: raw.sets, min: raw.min, max: raw.max } : null;
+    }).filter(Boolean);
+  }
+  const setsOf = (list) => (list || []).reduce((a, x) => a + (+(Array.isArray(x) ? x[1] : x.sets) || 0), 0);
+  function wMeta(t) {
+    const rows = itemRows(t.items), mins = C.estMinutes(rows, t.rest, () => S.settings.rest);
+    return `${rows.length} exercises · ${setsOf(t.items)} sets · ~${mins} min${t.rest ? ' · ' + t.rest + 's rest' : ''}`;
+  }
+  function pMeta(p) { const d = daysOf(p); return `${d.length}×/week · ${p.weeks || 5} wk${p.deload === false ? '' : ' + deload'} · ~${Math.round(d.reduce((a, x) => a + setsOf(x.items), 0) / Math.max(1, d.length))} sets/day`; }
+  const prioChips = (p) => { const ks = Object.keys(p.prio || {}).filter(k => p.prio[k] === 'P'); return ks.length ? `<div class="chips" style="margin-top:8px;align-items:center"><span class="xs dim" style="margin-right:2px">Priority</span>${ks.map(k => `<span class="chip P">${esc(k)}</span>`).join('')}</div>` : ''; };
+  /** Snapshot plan items for a template: {exId, sets, min, max, rest?} */
+  const tItems = (items, count) => items.filter(it => EX[it.exId]).map(it => { const o = { exId: it.exId, sets: Math.max(1, count ? count(it) : +it.sets || 3), min: it.min, max: it.max }; if (Number.isFinite(it.rest)) o.rest = it.rest; return o; });
   const dstr = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   const tstr = (t) => new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 
@@ -217,7 +299,8 @@
     if (S.active) return viewSession();
     const m = activeMeso();
     let h = brandBar() + '<h1>Train</h1>';
-    if (!m) return h + `<div class="card hero"><p style="margin-bottom:14px">No active mesocycle yet. Build a guided or custom training block to start logging.</p><div class="g2"><button class="pri" onclick="G.newMeso()">Create mesocycle</button><button onclick="Shell.go('more')">Restore backup</button></div></div>`;
+    if (!m) return h + `<div class="card hero"><p style="margin-bottom:14px">No active mesocycle yet. Build a training block, start from a proven program, or just go lift something.</p><div class="g2"><button class="pri" onclick="G.newMeso()">Create mesocycle</button><button onclick="G.tkGo('prog')">Browse programs</button></div>
+      <button style="width:100%;margin-top:8px" onclick="G.qOpen()">${ICONS.bolt} Quick workout</button><button class="ghost sm" style="width:100%;margin-top:6px" onclick="Shell.go('more')">Restore a backup</button></div>`;
     const dl = C.isDeload(m, m.week);
     const wkSessions = S.sessions.filter(s => s.mesoId === m.id && s.week === m.week);
     const doneDays = new Set(wkSessions.map(s => s.dayId));
@@ -233,6 +316,7 @@
     });
     if (doneDays.size >= m.days.length) h += m.week < m.weeks ? `<button class="pri" style="width:100%;margin-top:6px" onclick="G.nextWeek()">Advance to Week ${m.week + 1} →</button>` : `<button class="pri" style="width:100%;margin-top:6px" onclick="G.endMeso()">Complete &amp; archive mesocycle</button>`;
     else if (m.week < m.weeks) h += `<button class="ghost" style="width:100%;margin-top:4px" onclick="G.nextWeek()">Skip to Week ${m.week + 1}</button>`;
+    h += `<div class="card tap row qk" style="margin-top:16px" onclick="G.qOpen()"><span class="qk-ic">${ICONS.bolt}</span><div class="sp"><b>Quick workout</b><div class="xs mut" style="margin-top:2px">Off-plan session from a template or from scratch. Your block stays untouched.</div></div><span class="chev">›</span></div>`;
     return h;
   }
 
@@ -243,7 +327,7 @@
     const doneSets = cnt(st => st.done), totalSets = cnt(() => true);
     let h = brandBar(`<button class="sm ghost bad" onclick="G.discard()">Discard</button>`)
       + `<div class="row" style="margin-bottom:4px"><h1 class="sp" style="margin-bottom:0">${esc(a.name)}</h1><span class="chip sel num">${doneSets}/${totalSets} sets</span></div>`
-      + `<div class="mut xs num" style="margin:0 2px 14px">Week ${a.week}${dl ? ' · Deload' : ''} · Started ${tstr(a.start)}</div>`;
+      + `<div class="mut xs num" style="margin:0 2px 14px">${a.quick ? 'Quick workout' : 'Week ' + a.week + (dl ? ' · Deload' : '')} · Started ${tstr(a.start)}</div>`;
     // feedback goes on the last card for each muscle in this workout
     const lastRun = {}; a.items.forEach((it, i) => { const ex = EX[it.exId]; if (ex) lastRun[ex.muscle] = i; });
     // consecutive movements for the same muscle share one card; each keeps its own controls
@@ -256,7 +340,7 @@
       else h += '<div class="mv-sep"></div>';
       lastI = i;
       const L = loadOf(ex), asst = L === 'assist';
-      h += `<div class="mv"><div class="row" style="align-items:flex-start"><button class="ex-hd sp" title="History and details" onclick="G.exInfo(${i})"><b style="font-size:15px">${esc(ex.name)}</b><span class="ex-chev" aria-hidden="true">›</span><span class="xs mut num" style="display:block;margin-top:3px">${it.min}–${it.max} reps</span></button><button class="ico ghost" title="Swap exercise" onclick="G.swap(${i})">${ICONS.swap}</button><button class="ico ghost" title="More" aria-label="More options" onclick="G.more(${i})">${ICONS.more}</button></div>
+      h += `<div class="mv"><div class="row" style="align-items:flex-start"><button class="ex-hd sp" title="History and details" onclick="G.exInfo(${i})"><b style="font-size:15px">${esc(ex.name)}</b><span class="ex-chev" aria-hidden="true">›</span><span class="xs mut num" style="display:block;margin-top:3px">${it.min}–${it.max} reps${wowPill(it, i)}</span></button><button class="ico ghost" title="Swap exercise" onclick="G.swap(${i})">${ICONS.swap}</button><button class="ico ghost" title="More" aria-label="More options" onclick="G.more(${i})">${ICONS.more}</button></div>
         <div style="height:8px"></div>
         <div class="lbl"><span>Set</span><span>${asst ? 'Assist' : L === 'bw' ? '+' + Shell.uW() : Shell.uW()}</span><span>Reps</span><span>RIR</span><span>Done</span></div>`;
       let wn = 0;
@@ -271,7 +355,10 @@
       h += `<div class="row" style="margin-top:10px;gap:6px"><button class="sm" onclick="G.addSet(${i})">+ Set</button><button class="sm ghost" onclick="G.rmSet(${i})">− Set</button><input style="min-height:34px;padding:6px 10px;font-size:13px" placeholder="Exercise note…" value="${esc(it.note)}" oninput="G.note(${i},this.value)"></div></div>`;
     });
     close();
-    h += `<textarea rows="2" placeholder="Workout notes…" oninput="G.wnote(this.value)">${esc(a.note || '')}</textarea><div style="height:12px"></div><button class="pri" style="width:100%" onclick="G.finish()">Finish workout</button>`;
+    if (!a.items.length) h += `<div class="card" style="text-align:center;padding:28px 16px"><b style="font-size:16px">Blank canvas.</b><div class="sm mut" style="margin:4px 0 16px">Add your first exercise and get after it.</div><button class="pri" onclick="G.sAdd()">+ Add exercise</button></div>`;
+    else h += `<button class="ghost" style="width:100%;margin:0 0 12px" onclick="G.sAdd()">+ Add exercise</button>`;
+    h += `<textarea rows="2" placeholder="Workout notes…" oninput="G.wnote(this.value)">${esc(a.note || '')}</textarea><div style="height:12px"></div>`
+      + (a.quick && a.items.length ? `<div class="g2"><button onclick="G.wSaveAsk('session')">Save as template</button><button class="pri" onclick="G.finish()">Finish workout</button></div>` : `<button class="pri" style="width:100%" onclick="G.finish()">Finish workout</button>`);
     return h;
   }
 
@@ -340,7 +427,8 @@
       h += `<div class="card hero"><div class="row"><b class="sp" style="font-size:17px">${esc(m.name)}</b><span class="chip sel num">Week ${m.week}/${m.weeks}</span></div>
         <div class="mut xs" style="margin:5px 0 11px">Started ${dstr(m.start)}${m.deload ? ' · Deload final week' : ''}</div>
         <div class="chips">${[...new Set(m.days.flatMap(d => d.items.map(i => EX[i.exId] && EX[i.exId].muscle)))].filter(Boolean).map(mu => `<span class="chip ${prioOf(m, mu)}">${esc(mu)} · ${{ P: 'Priority', N: 'Normal', M: 'Maintain' }[prioOf(m, mu)]}</span>`).join('')}</div>
-        <div class="row" style="margin-top:14px"><button class="sm" onclick="G.editMeso()">Edit plan</button><button class="sm" onclick="G.nextWeek()">Next week</button><span class="sp"></span><button class="sm ghost bad" onclick="G.endMeso()">End</button></div></div>`;
+        <div class="row" style="margin-top:14px"><button class="sm" onclick="G.editMeso()">Edit plan</button><button class="sm" onclick="G.nextWeek()">Next week</button><span class="sp"></span><button class="sm ghost bad" onclick="G.endMeso()">End</button></div>
+        <button class="sm ghost" style="margin-top:6px;padding-left:4px" onclick="G.pSaveAsk('meso')">Save as program template</button></div>`;
       const fx = isFixed(m);
       h += `<h2>Schedule</h2><div class="card"><div class="seg" style="margin-bottom:10px"><button class="${fx ? 'on' : ''}" onclick="G.schedMode('fixed')">Fixed weekdays</button><button class="${fx ? '' : 'on'}" onclick="G.schedMode('async')">Asynchronous</button></div>`
         + (fx ? m.days.map(d => `<div class="row sm" style="padding:6px 0;border-top:1px solid var(--line)"><span class="sp" style="color:var(--tx2)">${esc(d.name)}</span><select style="width:auto;min-height:36px;padding:4px 10px" onchange="G.dow('${d.id}',this.value)"><option value="">—</option>${[1, 2, 3, 4, 5, 6, 0].map(k => `<option value="${k}" ${d.dow === k ? 'selected' : ''}>${DOW[k]}</option>`).join('')}</select></div>`).join('')
@@ -349,7 +437,7 @@
         + '</div>';
       h += '<h2>Training days</h2>';
       m.days.forEach(d => {
-        h += `<div class="card"><div class="row" style="margin-bottom:8px"><b class="sp">${esc(d.name)}</b><span class="xs dim num">${d.items.length} lifts</span></div>`
+        h += `<div class="card"><div class="row" style="margin-bottom:8px"><b class="sp">${esc(d.name)}</b><span class="xs dim num">${d.items.length} lifts</span><button class="sm ghost" title="Save this day as a single-workout template" onclick="G.wSaveAsk('day','${d.id}')">Save as workout</button></div>`
           + d.items.map(it => `<div class="row sm" style="padding:6px 0;border-top:1px solid var(--line)"><span class="sp" style="color:var(--tx2)">${esc(EX[it.exId] ? EX[it.exId].name : '?')}</span><span class="mut xs num">${it.sets} × ${it.min}–${it.max}</span></div>`).join('') + '</div>';
       });
     }
@@ -373,7 +461,8 @@
     h += `<div class="card"><input value="${esc(d.name)}" placeholder="Mesocycle name" oninput="gui_d('name',this.value)">
       <div class="g2" style="margin-top:10px"><label class="xs mut">Weeks<select onchange="gui_d('weeks',+this.value)">${[3, 4, 5, 6, 7, 8].map(n => `<option ${n === d.weeks ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
       <label class="xs mut">Deload final week<div class="row" style="min-height:44px;margin-top:4px"><input type="checkbox" ${d.deload ? 'checked' : ''} onchange="gui_d('deload',this.checked)"><span class="sm" style="color:var(--tx2)">Half volume</span></div></label></div></div>`;
-    if (!d.editing && !d.fromWiz) h += `<div class="card"><label class="xs mut">Load template<select onchange="G.tmpl(this.value);this.selectedIndex=0"><option value="">Choose a preset…</option>${Object.keys(C.TEMPLATES).map(k => `<option>${esc(k)}</option>`).join('')}</select></label></div>`;
+    if (d.fromTmpl) h += `<div class="card notice sm" style="padding:10px 13px">Loaded <b>${esc(d.fromTmpl)}</b>. Swap anything you like, then start it.</div>`;
+    else if (!d.editing && !d.fromWiz) h += `<div class="card"><label class="xs mut">Load template<select onchange="G.tmpl(this.value);this.selectedIndex=0"><option value="">Choose a program…</option>${S.programs.length ? `<optgroup label="Your programs">${S.programs.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</optgroup>` : ''}${[...new Set(C.PROGRAMS.map(p => p.group))].map(g => `<optgroup label="${esc(g)}">${C.PROGRAMS.filter(p => p.group === g).map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</optgroup>`).join('')}</select></label></div>`;
     h += '<h2>Weekly sets</h2>';
     h += muscles.length ? `<div class="card">${muscles.slice().sort((x, y) => C.DAY_ORDER.indexOf(x) - C.DAY_ORDER.indexOf(y)).map(mu => {
       const p = d.prio[mu] || 'N', t = C.weeklyTarget(mu, p), v = vol[mu] || 0, off = v - t;
@@ -391,7 +480,8 @@
       });
       h += `<button class="sm" style="margin-top:10px" onclick="G.addEx(${di})">+ Exercise</button></div>`;
     });
-    h += `<button onclick="G.addDay()" style="width:100%">+ Add day</button><div class="g2" style="margin-top:12px"><button onclick="G.cancelDraft()">Cancel</button><button class="pri" onclick="G.saveDraft()">${d.editing ? 'Save changes' : 'Start mesocycle'}</button></div>`;
+    h += `<button onclick="G.addDay()" style="width:100%">+ Add day</button><div class="g2" style="margin-top:12px"><button onclick="G.cancelDraft()">Cancel</button><button class="pri" onclick="G.saveDraft()">${d.editing ? 'Save changes' : 'Start mesocycle'}</button></div>
+      <button class="ghost sm" style="width:100%;margin-top:8px" onclick="G.pSaveAsk('draft')">Save as program template</button>`;
     return h;
   }
 
@@ -404,7 +494,8 @@
     const w = ui.wiz;
     if (w.step === 'mode') return brandBar() + `<h1>New mesocycle</h1>
       <div class="card tap hero" onclick="G.wizMode('guided')"><div class="row"><div class="sp"><b style="font-size:16px">Guided setup</b><div class="mut sm" style="margin-top:3px">Days → priorities → split type. Builds the plan and set counts for you, then you fine-tune exercises.</div></div><span class="chev">›</span></div></div>
-      <div class="card tap" onclick="G.wizMode('custom')"><div class="row"><div class="sp"><b style="font-size:16px">Custom builder</b><div class="mut sm" style="margin-top:3px">Jump straight to the exercise builder or start from a preset template.</div></div><span class="chev">›</span></div></div>
+      <div class="card tap" onclick="G.tkGo('prog')"><div class="row"><div class="sp"><b style="font-size:16px">Start from a program</b><div class="mut sm" style="margin-top:3px">Upper/lower, PPL, bro split, glute builder, superhero… or one you saved. Load it, tweak it, go.</div></div><span class="chev">›</span></div></div>
+      <div class="card tap" onclick="G.wizMode('custom')"><div class="row"><div class="sp"><b style="font-size:16px">Custom builder</b><div class="mut sm" style="margin-top:3px">Jump straight to the exercise builder and build every day yourself.</div></div><span class="chev">›</span></div></div>
       <button class="ghost" style="width:100%;margin-top:4px" onclick="G.cancelDraft()">Cancel</button>`;
 
     if (w.step === 'days') return wizHead('Training days per week', 'Step 1 of 4', 'mode')
@@ -440,6 +531,51 @@
         + `<button class="pri" style="width:100%" ${empty ? 'disabled' : ''} onclick="G.wizGen()">Build plan ›</button>`;
     }
     return '';
+  }
+
+  // --- templates tab: whole programs (mesocycles) and single workouts
+  function viewTmpl() {
+    if (ui.wdraft) return viewWDraft();
+    const k = ui.tk === 'work' ? 'work' : 'prog';
+    let h = brandBar() + '<h1>Templates</h1>'
+      + `<div class="seg"><button class="${k === 'prog' ? 'on' : ''}" onclick="gui_set('tk','prog')">Programs</button><button class="${k === 'work' ? 'on' : ''}" onclick="gui_set('tk','work')">Workouts</button></div>`;
+    const groups = (list) => [...new Set(list.map(t => t.group))];
+    if (k === 'work') {
+      h += `<div class="xs mut" style="margin:0 2px 12px">Single sessions you can run any time, outside your mesocycle. Each one progresses from the last time you ran it.</div>
+        <div class="g2" style="margin-bottom:4px"><button class="pri" onclick="G.qStart('')">Empty workout</button><button onclick="G.wNew()">+ New template</button></div>`;
+      if (S.wtemplates.length) h += '<h2>Your workouts</h2>' + S.wtemplates.map(wCard).join('');
+      groups(C.WORKOUTS).forEach(g => { h += `<h2>${esc(g)}</h2>` + C.WORKOUTS.filter(t => t.group === g).map(wCard).join(''); });
+      return h;
+    }
+    h += `<div class="xs mut" style="margin:0 2px 12px">Complete training blocks. Load one into the builder, swap anything, then start it. Save your own from Mesocycle.</div>`;
+    if (S.programs.length) h += '<h2>Your programs</h2>' + S.programs.map(pCard).join('');
+    groups(C.PROGRAMS).forEach(g => { h += `<h2>${esc(g)}</h2>` + C.PROGRAMS.filter(p => p.group === g).map(pCard).join(''); });
+    return h;
+  }
+  function wCard(t) {
+    return `<div class="card tap" onclick="G.tPrev('work','${esc(t.id)}')"><div class="row"><div class="sp"><b>${esc(t.name)}</b><div class="xs mut num" style="margin-top:3px">${wMeta(t)}</div></div><button class="pri sm" onclick="event.stopPropagation();G.qStart('${esc(t.id)}')">Start</button></div>${t.tag ? `<div class="sm mut" style="margin-top:8px">${esc(t.tag)}</div>` : ''}</div>`;
+  }
+  function pCard(p) {
+    return `<div class="card tap" onclick="G.tPrev('prog','${esc(p.id)}')"><div class="row" style="align-items:flex-start"><div class="sp"><b>${esc(p.name)}</b><div class="xs mut num" style="margin-top:3px">${pMeta(p)}</div></div><span class="chev">›</span></div>${p.tag ? `<div class="sm mut" style="margin-top:8px">${esc(p.tag)}</div>` : ''}${prioChips(p)}</div>`;
+  }
+  /** Single-workout template editor */
+  function viewWDraft() {
+    const w = ui.wdraft, sets = w.items.reduce((a, it) => a + (+it.sets || 0), 0);
+    let h = brandBar() + `<div class="row" style="margin:2px 0 4px"><button class="sm ghost" style="padding-left:4px" onclick="G.wdCancel()">‹ Templates</button></div><h1>${w.id ? 'Edit workout' : 'New workout'}</h1>`;
+    h += `<div class="card"><input value="${esc(w.name)}" placeholder="Name (e.g. 30 min until the pool party)" maxlength="48" oninput="gui_wd('name',this.value)">
+      <label class="xs mut" style="display:block;margin-top:10px">Rest between sets<select onchange="gui_wd('rest',this.value?+this.value:null)"><option value="">Each exercise's own (default ${mmss(S.settings.rest)})</option>${[30, 45, 60, 75, 90, 120, 150, 180].map(x => `<option value="${x}" ${w.rest === x ? 'selected' : ''}>${mmss(x)} for every set</option>`).join('')}</select></label>
+      <div class="xs mut num" style="margin-top:10px">${w.items.length} exercises · ${sets} sets · ~${C.estMinutes(w.items, w.rest, (it) => restOf(EX[it.exId]))} min</div></div>`;
+    h += '<h2>Exercises</h2><div class="card">';
+    w.items.forEach((it, ii) => {
+      const ex = EX[it.exId];
+      h += `<div style="padding:10px 0;${ii ? 'border-top:1px solid var(--line);' : ''}"><div class="row"><b class="sp sm">${esc(ex ? ex.name : '?')}</b><span class="chip">${esc(ex ? ex.muscle : '')}</span><button class="ico ghost" onclick="G.wdSwap(${ii})">${ICONS.swap}</button><button class="ico ghost" onclick="G.wdUp(${ii})">↑</button><button class="ico ghost bad" onclick="G.wdDel(${ii})">✕</button></div>
+        <div class="g3" style="margin-top:8px"><label class="xs mut">Sets<input type="number" inputmode="numeric" value="${it.sets}" oninput="G.wdIt(${ii},'sets',this.value)"></label><label class="xs mut">Min reps<input type="number" inputmode="numeric" value="${it.min}" oninput="G.wdIt(${ii},'min',this.value)"></label><label class="xs mut">Max reps<input type="number" inputmode="numeric" value="${it.max}" oninput="G.wdIt(${ii},'max',this.value)"></label></div></div>`;
+    });
+    if (!w.items.length) h += '<div class="sm mut" style="padding:4px 0 8px">No exercises yet.</div>';
+    h += `<button class="sm" style="margin-top:10px" onclick="G.wdAdd()">+ Exercise</button></div>`;
+    h += `<div class="g2" style="margin-top:6px"><button onclick="G.wdCancel()">Cancel</button><button class="pri" onclick="G.wdSave()">Save template</button></div>`
+      + (w.id ? `<button class="ghost bad sm" style="width:100%;margin-top:8px" onclick="G.wDel('${esc(w.id)}')">Delete template</button>` : '');
+    return h;
   }
 
   // --- progress tab
@@ -503,7 +639,7 @@
     const list = [...S.sessions].sort((a, b) => b.start - a.start); const shown = ui.histAll ? list : list.slice(0, 15);
     let h = '<div class="card" style="padding:4px 15px">' + (shown.map(s => {
       const open = ui.openSess === s.id, n = s.items.reduce((a, i) => a + i.sets.filter(x => x.done && x.t !== 'W').length, 0);
-      return `<div class="li" style="display:block"><div class="row" onclick="G.openS('${s.id}')"><div class="sp"><b>${esc(s.name)}</b><div class="mut xs num">${dstr(s.start)}${s.week ? ' · W' + s.week : ''} · ${n} sets</div></div><span class="chev">${open ? '▾' : '▸'}</span></div>
+      return `<div class="li" style="display:block"><div class="row" onclick="G.openS('${s.id}')"><div class="sp"><b>${esc(s.name)}</b>${s.quick ? ' <span class="chip" style="padding:1px 7px;font-size:11px">Quick</span>' : ''}<div class="mut xs num">${dstr(s.start)}${s.week ? ' · W' + s.week : ''} · ${n} sets</div></div><span class="chev">${open ? '▾' : '▸'}</span></div>
         ${open ? s.items.map(i => `<div class="sm" style="margin-top:8px"><b>${esc(EX[i.exId] ? EX[i.exId].name : '?')}</b><div class="mut xs num" style="margin-top:2px">${esc(setStr(i.sets))}${i.sets.some(x => x.t === 'W' && x.done) ? ` <span class="dim">+ ${i.sets.filter(x => x.t === 'W' && x.done).length} warm-up</span>` : ''}</div></div>`).join('')
           + (s.fb ? `<div class="xs mut" style="margin-top:8px">Feedback: ${Object.entries(s.fb).filter(([, f]) => !f.skip).map(([mu, f]) => esc(mu) + (f.delta ? ' ' + (f.delta > 0 ? '+' : '') + f.delta + ' sets' : ' held')).join(' · ') || 'skipped'}</div>` : '') + `<button class="sm bad" style="margin-top:10px" onclick="G.delSess('${s.id}')">Delete workout</button>` : ''}</div>`;
     }).join('') || '<div class="mut sm" style="padding:12px 0">No workouts logged yet.</div>') + '</div>';
@@ -520,7 +656,7 @@
       return `<div class="card hero"><div class="row"><div class="sp"><div class="xs mut" style="text-transform:uppercase;letter-spacing:.08em">Workout in progress</div><b style="font-size:17px">${esc(a.name)}</b><div class="xs mut num" style="margin-top:3px">${done}/${tot} sets · started ${tstr(a.start)}</div></div><button class="pri sm" onclick="G.go('train')">Resume</button></div></div>`;
     }
     const m = activeMeso();
-    if (!m) return `<div class="card"><div class="row"><div class="sp"><div class="xs mut" style="text-transform:uppercase;letter-spacing:.08em">Training</div><b>No active training block</b><div class="xs mut" style="margin-top:3px">Build a mesocycle to get weights and volume planned for you.</div></div><button class="pri sm" onclick="G.newMeso()">Create</button></div></div>`;
+    if (!m) return `<div class="card"><div class="row"><div class="sp"><div class="xs mut" style="text-transform:uppercase;letter-spacing:.08em">Training</div><b>No active training block</b><div class="xs mut" style="margin-top:3px">Build a mesocycle to get weights and volume planned for you, or just get a quick one in.</div></div><div style="display:flex;flex-direction:column;gap:6px"><button class="pri sm" onclick="G.newMeso()">Create</button><button class="sm" onclick="G.go('train');G.qOpen()">Quick</button></div></div></div>`;
     const doneDays = new Set(S.sessions.filter(s => s.mesoId === m.id && s.week === m.week).map(s => s.dayId));
     const next = m.days.find(d => !doneDays.has(d.id)), dl = C.isDeload(m, m.week);
     const todayDone = S.sessions.filter(s => C.fmtDate(s.start) === C.fmtDate(Date.now()));
@@ -571,6 +707,39 @@
         <div class="menu">${ITEM_MENU.map(o => { const sub = typeof o.sub === 'function' ? o.sub(it, ex) : o.sub, off = o.off && o.off(it, ex); return `<button class="mi ${o.cls || ''}" ${off ? 'disabled' : ''} onclick="${o.act}(${q.i})"><span class="mi-ic">${o.icon}</span><span class="sp" style="text-align:left">${esc(o.label)}<span class="xs mut" style="display:block;font-weight:400;margin-top:1px">${esc(off || sub)}</span></span></button>`; }).join('')}</div>
         <button class="ghost" style="width:100%;margin-top:8px" onclick="G.closeModal()">Cancel</button></div></div>`;
     }
+    if (q.type === 'wow') return wowHTML(q.i);
+    if (q.type === 'quick') {
+      const row = (t) => `<div class="li" onclick="G.qStart('${esc(t.id)}')"><div class="sp"><b class="sm">${esc(t.name)}</b><div class="xs mut num">${wMeta(t)}</div></div><span class="chip sel">Start</span></div>`;
+      let b = `<div class="row" style="align-items:flex-start;margin-bottom:6px"><div class="sp"><h1 style="font-size:20px;margin-bottom:2px">Quick workout</h1><div class="sm mut">No block required. Doesn't touch your mesocycle.</div></div><button class="ico ghost" aria-label="Close" onclick="G.closeModal()">✕</button></div>
+        <div class="li" onclick="G.qStart('')"><span class="qk-ic">${ICONS.bolt}</span><div class="sp"><b class="sm">Empty workout</b><div class="xs mut">Pick exercises as you go</div></div><span class="chev">›</span></div>`;
+      if (S.wtemplates.length) b += '<div class="sec-h">Your workouts</div>' + S.wtemplates.map(row).join('');
+      [...new Set(C.WORKOUTS.map(t => t.group))].forEach(g => { b += `<div class="sec-h">${esc(g)}</div>` + C.WORKOUTS.filter(t => t.group === g).map(row).join(''); });
+      b += `<button class="ghost" style="width:100%;margin-top:10px" onclick="G.tkGo('work')">Browse &amp; edit templates ›</button>`;
+      return `<div class="modal" onclick="if(event.target===this)G.closeModal()"><div class="sheet">${b}</div></div>`;
+    }
+    if (q.type === 'tprev') {
+      const t = q.kind === 'prog' ? findP(q.id) : findW(q.id); if (!t) return '';
+      const mine = isMine(t), list = (rows) => rows.map(r => `<div class="row sm" style="padding:6px 0;border-top:1px solid var(--line)"><span class="sp" style="color:var(--tx2)">${esc(r.name)}</span><span class="mut xs num">${r.sets} × ${r.min}–${r.max}</span></div>`).join('');
+      let b = `<div class="row" style="align-items:flex-start"><div class="sp"><h1 style="font-size:20px;margin-bottom:2px">${esc(t.name)}</h1><div class="xs mut num">${q.kind === 'prog' ? pMeta(t) : wMeta(t)}</div></div><button class="ico ghost" aria-label="Close" onclick="G.closeModal()">✕</button></div>`
+        + (t.tag ? `<div class="sm" style="color:var(--tx2);margin-top:10px">${esc(t.tag)}</div>` : '') + (q.kind === 'prog' ? prioChips(t) : '');
+      if (q.kind === 'prog') {
+        b += daysOf(t).map(d => `<div class="card" style="margin:12px 0 0;padding:11px 14px"><div class="row" style="margin-bottom:4px"><b class="sp sm">${esc(d.name)}</b><span class="xs dim num">${setsOf(d.items)} sets</span></div>${list(itemRows(d.items))}</div>`).join('');
+        b += `<button class="pri" style="width:100%;margin-top:14px" onclick="G.progUse('${esc(t.id)}')">Use this program</button>`
+          + (mine ? `<button class="ghost bad sm" style="width:100%;margin-top:6px" onclick="G.pDel('${esc(t.id)}')">Delete template</button>` : '');
+      } else {
+        b += `<div class="card" style="margin:12px 0 0;padding:6px 14px">${list(itemRows(t.items)).replace('border-top:1px solid var(--line)', 'border-top:0')}</div>`
+          + `<button class="pri" style="width:100%;margin-top:14px" onclick="G.qStart('${esc(t.id)}')">Start workout</button>`
+          + `<div class="g2" style="margin-top:8px">${mine ? `<button onclick="G.wEdit('${esc(t.id)}')">Edit</button><button class="bad" onclick="G.wDel('${esc(t.id)}')">Delete</button>` : `<button onclick="G.wCustomize('${esc(t.id)}')">Customize a copy</button><button class="ghost" onclick="G.closeModal()">Close</button>`}</div>`;
+      }
+      return `<div class="modal" onclick="if(event.target===this)G.closeModal()"><div class="sheet ex-sheet">${b}</div></div>`;
+    }
+    if (q.type === 'tname') {
+      const what = q.kind === 'prog' ? 'program' : 'workout';
+      return `<div class="modal" onclick="if(event.target===this)G.closeModal()"><div class="sheet"><h1 style="font-size:20px;margin-bottom:4px">Save ${what} template</h1>
+        <div class="sm mut" style="margin-bottom:12px">${q.kind === 'prog' ? 'Days, exercises, sets, rep ranges and priorities. Find it under Train → Templates → Programs.' : 'Exercises, sets and rep ranges. Run it any time from Quick workout.'}</div>
+        <input id="tn_name" value="${esc(q.name || '')}" maxlength="48" placeholder="Name" onkeydown="if(event.key==='Enter')G.tnameSave()">
+        <div class="g2" style="margin-top:12px"><button class="ghost" onclick="G.closeModal()">Cancel</button><button class="pri" onclick="G.tnameSave()">Save</button></div></div></div>`;
+    }
     if (q.type === 'remove') {
       const a = S.active, it = a && a.items[q.i], ex = it && EX[it.exId]; if (!ex) return '';
       const m = S.mesos.find(x => x.id === a.mesoId), day = m && m.days.find(d => d.id === a.dayId), slot = planSlot(day, it);
@@ -578,8 +747,8 @@
       return `<div class="modal" onclick="if(event.target===this)G.closeModal()"><div class="sheet"><h1 style="font-size:20px;margin-bottom:6px">Remove ${esc(ex.name)}?</h1>
         ${done ? `<div class="card sm" style="color:var(--warn);border-color:rgba(217,180,100,.35);background:var(--warn-bg);margin:8px 0">${done} logged set${done === 1 ? '' : 's'} on this movement will be discarded.</div>` : ''}
         <div class="menu" style="margin-top:10px">
-          <button class="mi" onclick="G.rmDo(${q.i},false)"><span class="sp" style="text-align:left">This workout only<span class="xs mut" style="display:block;font-weight:400;margin-top:1px">Skip it today. It stays in the plan for next week.</span></span></button>
-          <button class="mi bad" ${slot && !only ? '' : 'disabled'} onclick="G.rmDo(${q.i},true)"><span class="sp" style="text-align:left">Remove from mesocycle<span class="xs mut" style="display:block;font-weight:400;margin-top:1px">${!slot ? 'Not part of this workout’s plan.' : only ? 'It’s the only movement in this workout.' : `Deletes it from ${esc(day.name)} for the rest of ${esc(m.name)} (−${slot.sets} ${esc(ex.muscle)} sets/week).`}</span></span></button>
+          <button class="mi" onclick="G.rmDo(${q.i},false)"><span class="sp" style="text-align:left">This workout only<span class="xs mut" style="display:block;font-weight:400;margin-top:1px">${a.quick ? 'Drop it from this session.' : 'Skip it today. It stays in the plan for next week.'}</span></span></button>
+          ${a.quick ? '' : `<button class="mi bad" ${slot && !only ? '' : 'disabled'} onclick="G.rmDo(${q.i},true)"><span class="sp" style="text-align:left">Remove from mesocycle<span class="xs mut" style="display:block;font-weight:400;margin-top:1px">${!slot ? 'Not part of this workout’s plan.' : only ? 'It’s the only movement in this workout.' : `Deletes it from ${esc(day.name)} for the rest of ${esc(m.name)} (−${slot.sets} ${esc(ex.muscle)} sets/week).`}</span></span></button>`}
         </div>
         <button class="ghost" style="width:100%;margin-top:8px" onclick="G.closeModal()">Cancel</button></div></div>`;
     }
@@ -625,7 +794,7 @@
       <h2 style="margin-top:14px">Today</h2>
       <div class="card" style="margin-bottom:0">
         ${badge || recLine ? `<div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:10px">${badge}${recLine}${recSrc}</div>` : ''}
-        <div class="ex-kvs">${kv('Rep range', it.min + '–' + it.max)}${kv('Sets', it.sets.filter(st => st.t !== 'W').length)}${kv('Rest', `<button class="link" onclick="G.restAsk(${i})">${mmss(restOf(ex))}</button>`)}${L !== 'ext' ? kv('Bodyweight', bw > 0 ? fw(bw) + ' ' + Shell.uW() : '—') : ''}</div>
+        <div class="ex-kvs">${kv('Rep range', it.min + '–' + it.max)}${kv('Sets', it.sets.filter(st => st.t !== 'W').length)}${kv('Rest', `<button class="link" onclick="G.restAsk(${i})">${mmss(itRest(it))}</button>`)}${L !== 'ext' ? kv('Bodyweight', bw > 0 ? fw(bw) + ' ' + Shell.uW() : '—') : ''}</div>
         ${it.prev ? `<div class="xs mut num" style="margin-top:10px">Last${it.prevFrom ? ' (' + esc(it.prevFrom) + ')' : ''}: ${esc(it.prev)}</div>` : ''}
         ${L !== 'ext' && !(bw > 0) ? `<div class="card notice xs" style="margin:10px 0 0;padding:9px 11px"><div class="row" style="gap:6px"><span class="sp">Log bodyweight to track 1RM and get recommendations on ${asst ? 'assisted' : 'bodyweight'} lifts.</span><input id="bw_s_${i}" type="number" inputmode="decimal" step="any" placeholder="${Shell.uW()}" style="width:74px;min-height:34px;padding:4px 8px"><button class="sm" onclick="G.logBW('bw_s_${i}')">Save</button></div></div>` : ''}
       </div>
@@ -634,6 +803,75 @@
         <div class="card" style="padding:4px 14px">${rows}</div>` : '<div class="sm mut" style="padding:6px 2px">No logged sets yet. Your first session sets the baseline.</div>'}
     </div></div>`;
   }
+  /** Week-over-week sheet (⋯ → Week over week): last time vs. today, next prescription, e1RM trend projection. */
+  function wowHTML(i) {
+    const a = S.active, it = a && a.items[i], ex = it && EX[it.exId]; if (!ex) return '';
+    const L = loadOf(ex), asst = L === 'assist', pre = asst ? 'assist ' : L === 'bw' ? '+' : '', bw = curBW();
+    const m = a.mesoId ? S.mesos.find(x => x.id === a.mesoId) : null;
+    const w = wowOf(it);
+    let h = `<div class="row" style="align-items:flex-start"><div class="sp"><div class="xs mut" style="text-transform:uppercase;letter-spacing:.08em">Week over week</div><h1 style="font-size:20px;margin:2px 0 0">${esc(ex.name)}</h1><div class="sm mut">${it.min}–${it.max} reps${it.last ? ' · vs ' + esc(lastLbl(it.last)) + (it.last.slot ? '' : ' (' + esc(it.last.name) + ')') : ''}</div></div><button class="ico ghost" aria-label="Close" onclick="G.closeModal()">✕</button></div>`;
+    if (!w) h += `<div class="card" style="margin:14px 0 0"><b>First time on this one.</b><div class="sm mut" style="margin-top:4px">Today sets the baseline. Next time, the arrows show up and start keeping score.</div></div>`;
+    else {
+      const { prev, cur, cmp } = w, has = cur.n > 0, planned = it.sets.filter(x => x.t !== 'W').length;
+      const top = (t) => t ? pre + fw(t.w) + ' × ' + t.r : '—';
+      const dv = (d, f, inv) => { if (!has || !Number.isFinite(d)) return ''; if (Math.abs(d) < 1e-9) return '<span class="xs mut">=</span>'; const good = inv ? d < 0 : d > 0; return `<span class="xs num ${good ? 'ok-tx' : 'bad-tx'}">${d > 0 ? '▲' : '▼'} ${f(Math.abs(d))}</span>`; };
+      const vd = (x) => Math.round(Shell.toDisp(x)).toLocaleString(), e1d = (x) => Math.round(Shell.toDisp(x) * 10) / 10, caught = cur.n >= prev.n;
+      const row = (k, p, c, d) => `<tr><td class="xs mut">${k}</td><td class="sm num">${p}</td><td class="sm num">${has ? c : '<span class="dim">—</span>'}</td><td style="text-align:right">${d}</td></tr>`;
+      const verdict = !has ? `Check off a set and see how today stacks up.`
+        : !cmp ? 'Not enough to compare yet.'
+        : cmp.dir === 'up' ? `${ARW.up} Ahead of ${esc(lastLbl(it.last))} by ${cmpTxt(cmp)}${cmp.basis === 'e1' ? ' on estimated 1RM' : ''}. Keep cooking.`
+        : cmp.dir === 'flat' ? `${ARW.flat} Level with ${esc(lastLbl(it.last))}. Steal the next set by a rep.`
+        : `${ARW.down} ${cmpTxt(cmp).replace('-', '')} under ${esc(lastLbl(it.last))}. Bad sleep happens; it's one data point.`;
+      h += `<div class="card wow-v ${has && cmp ? cmp.dir : ''}" style="margin:14px 0 0">${verdict}${has && cur.n < planned ? `<div class="xs mut" style="margin-top:4px">So far: ${cur.n} of ${planned} sets.</div>` : ''}</div>`;
+      h += `<div class="card" style="margin:10px 0 0;padding:6px 12px"><table><tr><th></th><th>${esc(lastLbl(it.last))}</th><th>Today</th><th></th></tr>`
+        + row('Best e1RM', prev.e1 ? e1d(prev.e1) : '—', cur.e1 ? e1d(cur.e1) : '—', prev.e1 && cur.e1 ? dv(cur.e1 - prev.e1, e1d) : '')
+        + row('Top set', top(prev.top), top(cur.top), '')
+        // totals only get a verdict once today has as many sets as last time (mid-workout they'd always read "down")
+        + row('Hard sets', prev.n, cur.n, caught ? dv(cur.n - prev.n, x => x) : '')
+        + row('Total reps', prev.reps, cur.reps, caught ? dv(cur.reps - prev.reps, x => x) : '')
+        + row('Volume', vd(prev.vol), vd(cur.vol), caught ? dv(cur.vol - prev.vol, vd) : '')
+        + `</table><div class="xs mut num" style="padding:6px 0 4px">Last: ${esc(setStr(it.last.sets.map(x => Object.assign({ done: true }, x))))}</div>`
+        + (L !== 'ext' ? `<div class="xs dim" style="padding-bottom:4px">e1RM and volume use load moved (bodyweight ${asst ? '− assistance' : '+ added'}).</div>` : '') + '</div>';
+    }
+    // --- projection 1: next prescription in this slot
+    h += '<h2 style="margin-top:16px">Projected</h2><div class="card" style="margin-bottom:0">';
+    const doneSets = it.sets.filter(x => x.done), nWork = Math.max(1, it.sets.filter(x => x.t !== 'W').length);
+    const nextLbl = m ? 'Next week in this workout' : a.tmpl ? 'Next time you run ' + esc(a.name) : 'Next time';
+    if (doneSets.some(x => C.isWork(x) && x.r > 0)) {
+      const nextDl = !!(m && m.deload && a.week + 1 === m.weeks);
+      const sg = C.suggest({ min: it.min, max: it.max }, doneSets, { n: nextDl ? Math.max(1, Math.round(nWork / 2)) : nWork, rir: 2, deload: nextDl, trigger: S.settings.trigger, dropBelow: S.settings.dropBelow, inc: ex.inc, load: L, bw });
+      const how = { up: asst ? '▲ less assistance' : '▲ weight goes up', hold: '▶ same weight, beat the reps', down: '▼ one step lighter', deload: 'deload week: same weight, half the sets' }[sg.mode] || '';
+      h += `<div class="xs mut">${nextLbl}, if you finish like this</div><div class="num" style="font-size:16px;font-weight:600;margin-top:3px">${pre}${fw(sg.sets[0].w)} × ${sg.sets.map(x => x.r).join(', ')}</div><div class="xs mut" style="margin-top:2px">${how}</div>`;
+    } else h += `<div class="xs mut">${nextLbl}</div><div class="sm" style="margin-top:3px">Check off a working set and this fills in with the next prescription.</div>`;
+    // --- projection 2: e1RM trend, 4 weeks out
+    const pts = instances(it.exId, 8).map(x => ({ t: x.s.start, e1: Math.max(0, ...x.sets.filter(C.isWork).map(st => C.e1rm(C.effW(st.w, L, bwAt(x.s.start)), st.r))) }));
+    const curE1 = w && w.cur.e1; if (curE1 > 0) pts.unshift({ t: Date.now(), e1: curE1 });
+    const tr = C.e1Trend(pts.slice().reverse());
+    h += '<div style="height:1px;background:var(--line);margin:12px -15px"></div>';
+    if (tr) {
+      const mid = Math.round((it.min + it.max) / 2), e4 = tr.at(4), eff = C.weightFor(e4, mid, 2, ex.inc);
+      const wt = L === 'ext' ? eff : bw > 0 ? C.fromEff(eff, L, bw, ex.inc) : null;
+      h += `<div class="row"><div class="sp"><div class="xs mut">e1RM trend · last ${pts.length} sessions</div><div class="num" style="font-size:16px;font-weight:600;margin-top:3px;color:${tr.pct > 0.2 ? 'var(--ok)' : tr.pct < -0.2 ? 'var(--bad)' : 'var(--tx)'}">${tr.pct > 0 ? '+' : ''}${tr.pct}% / week</div></div><div style="text-align:right"><div class="xs mut">e1RM in 4 weeks</div><div class="num" style="font-size:16px;font-weight:600;margin-top:3px">${Math.round(Shell.toDisp(e4))} ${Shell.uW()}</div></div></div>`
+        + sparkProj(pts.slice().reverse(), tr)
+        + `<div class="xs mut num">${wt != null && wt > 0 ? `If the trend holds: about <b style="color:var(--tx2)">${pre}${fw(wt)} × ${mid}</b> at 2 RIR in 4 weeks. ` : ''}A straight line through your recent sessions, not a promise.</div>`;
+    } else h += `<div class="xs mut">e1RM trend</div><div class="sm" style="margin-top:3px">Needs 3+ sessions over at least a week to project. You're at ${pts.length}.</div>`;
+    return `<div class="modal" onclick="if(event.target===this)G.closeModal()"><div class="sheet ex-sheet">${h}</div></div>`;
+  }
+  /** Mini chart: logged e1RMs (solid) and the fitted trend 4 weeks forward (dashed). */
+  function sparkProj(pts, tr) {
+    const W = 320, H = 86, P = 8, t1 = pts[pts.length - 1].t, tEnd = t1 + 4 * C.WEEK, t0 = pts[0].t;
+    const ys = pts.map(p => p.e1).concat([tr.at(4), tr.base]), y0 = Math.min(...ys), y1 = Math.max(...ys), pad = Math.max((y1 - y0) * 0.15, y1 * 0.01);
+    const X = (t) => P + (t - t0) / Math.max(1, tEnd - t0) * (W - 2 * P), Y = (y) => P + (1 - (y - (y0 - pad)) / ((y1 + pad) - (y0 - pad))) * (H - 2 * P);
+    const col = tr.pct > 0.2 ? 'var(--ok)' : tr.pct < -0.2 ? 'var(--bad)' : 'var(--mut)';
+    const d = pts.map((p, k) => (k ? 'L' : 'M') + X(p.t).toFixed(1) + ' ' + Y(p.e1).toFixed(1)).join(' ');
+    return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="margin:10px 0 6px" role="img" aria-label="e1RM trend">
+      <line x1="${X(t1).toFixed(1)}" x2="${X(t1).toFixed(1)}" y1="${P}" y2="${H - P}" style="stroke:var(--line)" stroke-dasharray="2 3"/>
+      <path d="${d}" fill="none" stroke="var(--acc-hi)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M${X(t1).toFixed(1)} ${Y(tr.base).toFixed(1)} L${X(tEnd).toFixed(1)} ${Y(tr.at(4)).toFixed(1)}" fill="none" style="stroke:${col}" stroke-width="2" stroke-dasharray="5 4" stroke-linecap="round"/>
+      ${pts.map(p => `<circle cx="${X(p.t).toFixed(1)}" cy="${Y(p.e1).toFixed(1)}" r="2.8" fill="var(--acc-hi)" style="stroke:var(--card)" stroke-width="1.4"/>`).join('')}
+      <circle cx="${X(tEnd).toFixed(1)}" cy="${Y(tr.at(4)).toFixed(1)}" r="3.6" fill="var(--card)" style="stroke:${col}" stroke-width="2"/>
+      <text x="${(X(tEnd) - 4).toFixed(1)}" y="${(Y(tr.at(4)) + (tr.pct >= 0 ? 14 : -7)).toFixed(1)}" text-anchor="end">+4 wk</text></svg>`;
+  }
   function pickChips(k) {
     const q = ui.modal;
     return k === 'm' ? C.MUSCLES.map(mu => `<button class="chip ${q.muscle === mu ? 'sel' : ''}" onmousedown="event.preventDefault()" onclick="G.pm('${mu}')">${mu}</button>`).join('')
@@ -641,11 +879,12 @@
   }
   /** Per-movement ⋯ menu. Add future actions here: {icon,label,sub,cls,act} where act(i) is a global handler. */
   const ITEM_MENU = [
+    { icon: ICONS.trend, label: 'Week over week', act: 'G.wowOpen', sub: (it) => wowSub(it) },
     { icon: ICONS.fire, label: 'Add warm-up sets', act: 'G.warm',
       sub: () => (C.WARMUP_SCHEMES[S.settings.warm] || C.WARMUP_SCHEMES.std).label + ' of first working set',
       off: (it, ex) => loadOf(ex) !== 'ext' ? 'Not used on bodyweight or assisted lifts' : null },
     { icon: ICONS.clock, label: 'Rest timer', act: 'G.restAsk',
-      sub: (it, ex) => Number.isFinite(ex.rest) ? mmss(ex.rest) + ' for this exercise' : mmss(S.settings.rest) + ' (default)' },
+      sub: (it, ex) => Number.isFinite(it.rest) ? mmss(it.rest) + ' (this workout)' : Number.isFinite(ex.rest) ? mmss(ex.rest) + ' for this exercise' : mmss(S.settings.rest) + ' (default)' },
     { icon: ICONS.trash, label: 'Skip / remove movement', sub: 'Drop it from today, or from the mesocycle', cls: 'bad', act: 'G.rmAsk' },
   ];
   /** The mesocycle plan slot a session item came from. */
@@ -660,7 +899,7 @@
 
   // ---------- render (the shell draws the page; this module supplies its views) ----------
   function render() { Shell.render(); }
-  const VIEWS = { train: () => viewTrain(), meso: () => viewMeso(), prog: () => viewProg() };
+  const VIEWS = { train: () => viewTrain(), meso: () => viewMeso(), tmpl: () => viewTmpl(), prog: () => viewProg() };
   function setTab(t) { ui.tab = VIEWS[t] ? t : 'train'; Shell.focus('train'); }
 
   // ---------- actions ----------
@@ -668,6 +907,7 @@
   window.gui_pw = (d) => { const m = activeMeso(); const w = (ui.pw || m.week) + d; ui.pw = Math.min(m.weeks, Math.max(1, w)); render(); };
   window.gui_d = (k, v) => { ui.draft[k] = v; if (k === 'weeks' || k === 'deload') { } };
   window.gui_day = (di, v) => { ui.draft.days[di].name = v; };
+  window.gui_wd = (k, v) => { ui.wdraft[k] = v; if (k === 'rest') render(); };
 
   function newDraft() { return { id: C.uid(), name: 'Meso ' + (S.mesos.length + 1), start: Date.now(), weeks: 5, deload: true, startRIR: 3, week: 1, prio: {}, days: [{ id: C.uid(), name: 'Day 1', items: [] }] }; }
   const G = window.G = {
@@ -690,13 +930,18 @@
         unlockAudio(); if (window.Native) window.Native.tap();
         if (s.w === '') s.w = 0; if (s.r === '') s.r = 0;
         // warm-ups rest short, drop sets go straight on, myo-rep clusters rest briefly
-        const base = restOf(EX[it.exId]), sec = s.t === 'W' ? Math.min(60, base) : s.t === 'D' ? 0 : s.t === 'M' ? 20 : base;
+        const base = itRest(it), sec = s.t === 'W' ? Math.min(60, base) : s.t === 'D' ? 0 : s.t === 'M' ? 20 : base;
         if (sec > 0) startTimer(sec); else stopTimer();
         const work = it.sets.map((x, k) => C.isWork(x) ? k : -1).filter(k => k >= 0), lastW = work[work.length - 1];
-        if (j === lastW && C.isWork(s) && !C.isDeload(S.mesos.find(m => m.id === S.active.mesoId), S.active.week)) {
+        const am = S.mesos.find(m => m.id === S.active.mesoId);
+        let said = false;
+        if (j === lastW && C.isWork(s) && !(am && C.isDeload(am, S.active.week))) {
           const exceeded = S.settings.trigger === 'hit' ? s.r >= it.max : s.r > it.max;
-          if (exceeded) toast(loadOf(EX[it.exId]) === 'assist' ? '↑ Less assistance next week in this workout' : '↑ Weight goes up next week in this workout');
+          if (exceeded) { said = true; toast(loadOf(EX[it.exId]) === 'assist' ? '↑ Less assistance next time in this workout' : '↑ Weight goes up next time in this workout'); }
         }
+        // first time this movement pulls ahead of last time today: say so (once)
+        const w = !said && !it.wowHit && C.isWork(s) ? wowOf(it) : null;
+        if (w && w.cmp && w.cmp.dir === 'up') { it.wowHit = true; toast(WOW_LINES[Math.floor(Math.random() * WOW_LINES.length)] + ' · ' + cmpTxt(w.cmp)); }
       }
       save(); render();
     },
@@ -720,7 +965,7 @@
     restAsk(i) { ui.modal = { type: 'rest', i }; render(); },
     exInfo(i) { ui.modal = { type: 'exinfo', i }; render(); },
     restSet(i, sec) {
-      const ex = EX[S.active.items[i].exId];
+      const ex = EX[S.active.items[i].exId]; delete S.active.items[i].rest;
       if (sec == null) delete ex.rest; else if (sec > 0) ex.rest = Math.round(sec); else { toast('Enter seconds'); return; }
       ui.modal = null; save(); render(); toast(sec == null ? 'Using default rest' : 'Rest set to ' + mmss(ex.rest));
     },
@@ -766,7 +1011,7 @@
         a.fb[mu].delta = net;
       });
       a.bw = curBW() || undefined;
-      a.items.forEach(it => { it.sets = it.sets.filter(s => s.done); });
+      a.items.forEach(it => { it.sets = it.sets.filter(s => s.done); delete it.last; delete it.wowHit; }); // `last` is a copy of older history
       a.items = a.items.filter(it => it.sets.length); a.end = Date.now();
       S.sessions.push(a); S.active = null; stopTimer(); if (window.Native) window.Native.keepAwake(false); try { wake && wake.release(); } catch (e) { }
       save(); toast(fbMsg.length ? 'Saved · sets next week: ' + fbMsg.join(', ') : 'Workout saved'); render(); window.scrollTo(0, 0);
@@ -835,10 +1080,11 @@
       if (was === 'N' && nx === 'M') toast('Priority is limited to ' + C.MAX_PRIO + ' muscles');
       render();
     },
-    tmpl(name) {
-      if (!name) return; const d = ui.draft, T = C.TEMPLATES[name]; const byName = Object.fromEntries(S.exercises.map(e => [e.name, e]));
-      d.days = T.map(([dn, items]) => ({ id: C.uid(), name: dn, items: items.filter(([n]) => byName[n]).map(([n, s]) => ({ exId: byName[n].id, sets: s, min: byName[n].min, max: byName[n].max })) }));
-      render();
+    tmpl(id) {
+      const p = id && (findP(id) || C.PROGRAMS.find(x => x.name === id)); if (!p) return; const d = ui.draft;
+      d.days = daysOf(p).map(x => ({ id: C.uid(), name: x.name, items: resolveItems(x.items) })).filter(x => x.items.length);
+      d.prio = clone(p.prio || {}); if (/^Meso \d+$/.test(d.name)) d.name = p.name;
+      save(); render();
     },
     addDay() { ui.draft.days.push({ id: C.uid(), name: 'Day ' + (ui.draft.days.length + 1), items: [] }); render(); },
     dupDay(di) { const d = clone(ui.draft.days[di]); d.id = C.uid(); d.name += ' (2)'; ui.draft.days.splice(di + 1, 0, d); render(); },
@@ -852,7 +1098,7 @@
       if (!d.days.some(x => x.items.length)) { toast('Add at least one exercise'); return; }
       d.days = d.days.filter(x => x.items.length);
       const bad = d.days.flatMap(x => x.items).find(i => i.min > i.max); if (bad) { toast('Min reps must be ≤ max reps'); return; }
-      const wasEditing = d.editing; delete d.editing; delete d.fromWiz;
+      const wasEditing = d.editing; delete d.editing; delete d.fromWiz; delete d.fromTmpl;
       if (wasEditing) { const k = S.mesos.findIndex(m => m.id === d.id); S.mesos[k] = d; if (d.week > d.weeks) d.week = d.weeks; }
       else { const old = activeMeso(); if (old) old.ended = Date.now(); d.start = Date.now(); S.mesos.push(d); S.activeMesoId = d.id; }
       ui.draft = null; setTab(wasEditing ? 'meso' : 'train'); save(); render(); window.scrollTo(0, 0);
@@ -867,11 +1113,22 @@
       const q = ui.modal, ex = EX[exId];
       if (q.mode === 'add') ui.draft.days[q.di].items.push({ exId, sets: 3, min: ex.min, max: ex.max });
       else if (q.mode === 'dswap') ui.draft.days[q.di].items[q.ii].exId = exId; // keeps sets + rep range you set
+      else if (q.mode === 'wadd') ui.wdraft.items.push({ exId, sets: 3, min: ex.min, max: ex.max });
+      else if (q.mode === 'wswap') ui.wdraft.items[q.ii].exId = exId;
+      else if (q.mode === 'sadd') {
+        // a movement added mid-workout: this session only
+        const a = S.active, m = S.mesos.find(x => x.id === a.mesoId) || null;
+        const it = buildItem(m, a.week, exId, { sets: 3, min: ex.min, max: ex.max, rest: a.rest }, a.quick ? a.dayId : null);
+        it.added = true; a.items.push(it); save();
+        ui.modal = null; render();
+        requestAnimationFrame(() => { const el = document.getElementById(`w_${a.items.length - 1}_0`); if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' }); });
+        return;
+      }
       else {
-        const a = S.active, m = S.mesos.find(x => x.id === a.mesoId), old = a.items[q.i], oldId = old.exId;
+        const a = S.active, m = S.mesos.find(x => x.id === a.mesoId) || null, old = a.items[q.i], oldId = old.exId;
         if (oldId !== exId) {
-          a.items[q.i] = buildItem(m, a.week, exId, { sets: old.base || old.sets.length, min: old.min, max: old.max, pid: old.pid }, a.dayId);
-          const day = m.days.find(d => d.id === a.dayId), t = planSlot(day, old);
+          a.items[q.i] = buildItem(m, a.week, exId, { sets: old.base || old.sets.length, min: old.min, max: old.max, pid: old.pid, rest: old.rest }, a.dayId);
+          const day = m && m.days.find(d => d.id === a.dayId), t = planSlot(day, old);
           if (t && confirm('Also replace it in the mesocycle for future sessions?\n\nOK = permanent swap\nCancel = this workout only')) t.exId = exId;
           save();
         }
@@ -895,6 +1152,79 @@
       const id = ui.modal.id; if (S.sessions.some(s => s.items.some(i => i.exId === id)) && !confirm('This exercise has logged history. Delete it anyway? (History rows will show "?")')) return;
       S.exercises = S.exercises.filter(e => e.id !== id); save(); ui.modal = null; render();
     },
+    // --- quick workouts (outside the mesocycle)
+    qOpen() { if (S.active) { toast('Finish or discard the workout in progress first'); G.go('train'); return; } ui.modal = { type: 'quick' }; render(); },
+    /** id: a workout template id, or '' for an empty workout */
+    qStart(id) {
+      if (S.active) { ui.modal = null; toast('Finish or discard the workout in progress first'); G.go('train'); return; }
+      const t = id ? findW(id) : null; if (id && !t) return;
+      const key = t ? 'q:' + t.id : null, rest = t && t.rest > 0 ? t.rest : null;
+      const items = t ? resolveItems(t.items).map(x => Object.assign(x, rest && !Number.isFinite(x.rest) ? { rest } : {})) : [];
+      S.active = { id: C.uid(), mesoId: null, quick: true, tmpl: t ? t.id : null, week: null, dayId: key, name: t ? t.name : 'Quick workout', start: Date.now(), note: '', rest: rest || undefined,
+        items: items.filter(x => EX[x.exId]).map(x => buildItem(null, null, x.exId, x, key)) };
+      ui.modal = null; ui.tab = 'train'; ui.wiz = null; ui.draft = null; ui.wdraft = null; Shell.focus('train');
+      save(); lock(); render(); window.scrollTo(0, 0);
+    },
+    sAdd() { ui.modal = { type: 'pick', mode: 'sadd', q: '', muscle: '' }; render(); },
+    wowOpen(i) { ui.modal = { type: 'wow', i }; render(); },
+    // --- templates tab
+    tkGo(k) { ui.wiz = null; ui.draft = null; ui.wdraft = null; ui.modal = null; ui.tk = k; setTab('tmpl'); render(); window.scrollTo(0, 0); },
+    tPrev(kind, id) { ui.modal = { type: 'tprev', kind, id }; render(); },
+    progUse(id) {
+      const p = findP(id); if (!p) return;
+      const d = newDraft(); d.name = p.name; d.weeks = p.weeks || 5; d.deload = p.deload !== false; d.prio = clone(p.prio || {}); d.fromTmpl = p.name;
+      d.days = daysOf(p).map(x => ({ id: C.uid(), name: x.name, items: resolveItems(x.items) })).filter(x => x.items.length);
+      ui.modal = null; ui.wiz = null; ui.wdraft = null; ui.draft = d; setTab('meso'); save(); render(); window.scrollTo(0, 0);
+    },
+    pDel(id) { const p = S.programs.find(x => x.id === id); if (p && confirm('Delete "' + p.name + '"?')) { S.programs = S.programs.filter(x => x !== p); ui.modal = null; save(); render(); } },
+    /** src: 'meso' (the active block) | 'draft' (the builder) */
+    pSaveAsk(src) { const m = src === 'draft' ? ui.draft : activeMeso(); if (!m) return; ui.modal = { type: 'tname', kind: 'prog', src, name: m.name }; render(); },
+    /** src: 'session' (open quick workout) | 'day' (a mesocycle day, dayId) */
+    wSaveAsk(src, dayId) {
+      const m = activeMeso(), day = src === 'day' && m && m.days.find(d => d.id === dayId);
+      ui.modal = { type: 'tname', kind: 'work', src, dayId, name: src === 'day' ? (day ? day.name : '') : (S.active && S.active.name !== 'Quick workout' ? S.active.name : '') }; render();
+    },
+    tnameSave() {
+      const q = ui.modal, name = ($('#tn_name').value || '').trim(); if (!name) { toast('Give it a name'); return; }
+      if (q.kind === 'prog') {
+        const m = q.src === 'draft' ? ui.draft : activeMeso(); if (!m) return;
+        const days = m.days.map(d => ({ name: d.name, items: tItems(d.items) })).filter(d => d.items.length);
+        if (!days.length) { toast('Add some exercises first'); return; }
+        S.programs.push({ id: 'p' + C.uid(), name, weeks: m.weeks, deload: !!m.deload, prio: clone(m.prio || {}), days, created: Date.now() });
+        ui.modal = null; save(); render(); toast('Saved to Templates → Programs');
+        return;
+      }
+      let items = [];
+      if (q.src === 'session' && S.active) items = tItems(S.active.items, (it) => it.sets.filter(x => x.t !== 'W').length);
+      else { const m = activeMeso(), day = m && m.days.find(d => d.id === q.dayId); if (day) items = tItems(day.items); }
+      if (!items.length) { toast('Add some exercises first'); return; }
+      const rs = [...new Set(items.map(x => x.rest))], t = { id: 'w' + C.uid(), name, items, created: Date.now() };
+      if (rs.length === 1 && Number.isFinite(rs[0])) { t.rest = rs[0]; items.forEach(x => { delete x.rest; }); }
+      S.wtemplates.push(t);
+      // the open quick workout becomes this template's first run, so next time progresses from it
+      if (q.src === 'session' && S.active && S.active.quick) Object.assign(S.active, { name, tmpl: t.id, dayId: 'q:' + t.id });
+      ui.modal = null; save(); render(); toast('Saved to your workouts');
+    },
+    // --- workout template editor
+    wNew() { ui.modal = null; ui.wdraft = { id: null, name: '', rest: null, items: [] }; ui.tk = 'work'; setTab('tmpl'); render(); window.scrollTo(0, 0); },
+    wEdit(id) { const t = S.wtemplates.find(x => x.id === id); if (!t) return; ui.modal = null; ui.wdraft = { id, name: t.name, rest: t.rest || null, items: clone(t.items).filter(x => EX[x.exId]) }; ui.tk = 'work'; setTab('tmpl'); render(); window.scrollTo(0, 0); },
+    wCustomize(id) { const t = findW(id); if (!t) return; ui.modal = null; ui.wdraft = { id: null, name: t.name + ' (mine)', rest: t.rest || null, items: resolveItems(t.items) }; ui.tk = 'work'; setTab('tmpl'); save(); render(); window.scrollTo(0, 0); },
+    wDel(id) { const t = S.wtemplates.find(x => x.id === id); if (t && confirm('Delete "' + t.name + '"?')) { S.wtemplates = S.wtemplates.filter(x => x !== t); ui.modal = null; ui.wdraft = null; save(); render(); } },
+    wdIt(ii, f, v) { ui.wdraft.items[ii][f] = Math.max(1, parseInt(v) || 1); },
+    wdDel(ii) { ui.wdraft.items.splice(ii, 1); render(); },
+    wdUp(ii) { const l = ui.wdraft.items; if (ii > 0) { [l[ii - 1], l[ii]] = [l[ii], l[ii - 1]]; render(); } },
+    wdAdd() { ui.modal = { type: 'pick', mode: 'wadd', q: '', muscle: '' }; render(); },
+    wdSwap(ii) { ui.modal = { type: 'pick', mode: 'wswap', ii, q: '', muscle: EX[ui.wdraft.items[ii].exId] ? EX[ui.wdraft.items[ii].exId].muscle : '' }; render(); },
+    wdCancel() { ui.wdraft = null; render(); window.scrollTo(0, 0); },
+    wdSave() {
+      const w = ui.wdraft, name = (w.name || '').trim();
+      if (!name) { toast('Give it a name'); return; } if (!w.items.length) { toast('Add at least one exercise'); return; }
+      if (w.items.some(i => i.min > i.max)) { toast('Min reps must be ≤ max reps'); return; }
+      const t = { id: w.id || 'w' + C.uid(), name, items: tItems(w.items) }; if (w.rest > 0) t.rest = w.rest;
+      const k = S.wtemplates.findIndex(x => x.id === w.id);
+      if (k >= 0) S.wtemplates[k] = Object.assign({}, S.wtemplates[k], t); else S.wtemplates.push(Object.assign(t, { created: Date.now() }));
+      ui.wdraft = null; ui.tk = 'work'; save(); render(); window.scrollTo(0, 0); toast('Template saved');
+    },
     // --- data
     expCSV() { shareOrDownload('opengains-' + new Date().toISOString().slice(0, 10) + '.csv', C.toCSV(S.sessions, EX, Object.fromEntries(S.mesos.map(m => [m.id, m])), 'lb', bwAt), 'text/csv'); render(); },
     setting(k, v) { S.settings[k] = v; save(); render(); },
@@ -909,7 +1239,7 @@
     view() { reindex(); return (VIEWS[ui.tab] || VIEWS.train)(); },
     modal() { reindex(); return ui.modal ? modalHTML() : ''; },
     closeModal() { ui.modal = null; },
-    busy() { return !!(ui.wiz || ui.draft); },
+    busy() { return !!(ui.wiz || ui.draft || ui.wdraft); },
     get tab() { return ui.tab; },
     set tab(t) { ui.tab = VIEWS[t] ? t : 'train'; },
     state: () => S,

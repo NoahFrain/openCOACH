@@ -158,3 +158,70 @@ assert.strictEqual(C.addRoom({ muscle: 'Chest', prio: 'N', items: [{ sets: 3 }],
 assert.strictEqual(C.addRoom({ muscle: 'Chest', prio: 'P', items: [{ sets: 3 }], weekSets: 10, daySets: 20 }), 8, 'priority cap +2');
 its = [{ sets: 3 }]; assert.deepStrictEqual(C.distributeSets(its, 1, C.addRoom({ muscle: 'Chest', prio: 'N', items: its, weekSets: 10, daySets: 30 })), []);
 console.log('core v9: all tests passed');
+
+// ---------- templates: every exercise name resolves against the seed library ----------
+{
+  const lib = C.seedExercises(), byName = Object.fromEntries(lib.map(e => [e.name, e]));
+  for (const p of C.PROGRAMS) {
+    assert.ok(p.id && p.name && p.group && p.tag, 'program meta ' + p.name);
+    assert.ok(C.prioCount(p.prio) <= C.MAX_PRIO, 'too many priorities: ' + p.name);
+    for (const [dn, items] of p.days) for (const it of items) assert.ok(byName[it[0]], `${p.name} / ${dn}: unknown exercise ${it[0]}`);
+    // no day silly-big, and every program trains legs at least once (yes, even the superhero)
+    const vol = C.planVolume(p.days.map(([, items]) => ({ items: items.map(it => ({ exId: byName[it[0]].id, sets: it[1] })) })), Object.fromEntries(lib.map(e => [e.id, e])));
+    assert.ok(vol.Quads > 0 || vol.Glutes > 0, 'no legs: ' + p.name);
+    p.days.forEach(([dn, items]) => assert.ok(items.reduce((a, it) => a + it[1], 0) <= 26, 'day too big: ' + p.name + ' / ' + dn));
+  }
+  assert.strictEqual(new Set(C.PROGRAMS.map(p => p.id)).size, C.PROGRAMS.length, 'program ids unique');
+  for (const w of C.WORKOUTS) for (const it of w.items) assert.ok(byName[it[0]], `${w.name}: unknown exercise ${it[0]}`);
+  assert.strictEqual(new Set(C.WORKOUTS.map(w => w.id)).size, C.WORKOUTS.length, 'workout ids unique');
+  assert.ok(C.WORKOUTS.find(w => w.id === 'pool').rest === 45, 'pool party keeps rests short');
+  // resolveItem: names -> plan items, rep range override, missing names reported
+  const r1 = C.resolveItem(['Lateral Raise (Dumbbell)', 3, 15, 20], byName);
+  assert.deepStrictEqual([r1.sets, r1.min, r1.max], [3, 15, 20]);
+  const r2 = C.resolveItem(['Bench Press (Barbell)', 4], byName);
+  assert.deepStrictEqual([r2.exId, r2.min, r2.max], [byName['Bench Press (Barbell)'].id, 6, 10]);
+  assert.deepStrictEqual(C.resolveItem(['Nope Curl', 3], byName), { missing: 'Nope Curl' });
+  assert.strictEqual(C.resolveItem({ exId: 'x1', sets: 2, min: 8, max: 12 }, byName).exId, 'x1');
+  // ~40 s per set + rest, rounded to 5 min: 18 sets at 45 s rest ≈ 25 min
+  assert.strictEqual(C.estMinutes([{ sets: 10 }, { sets: 8 }], 45), 25);
+  assert.strictEqual(C.estMinutes([{ sets: 3 }], null, () => 120), 10);
+  assert.strictEqual(C.TEMPLATES['Upper / Lower 4-day'].length, 4, 'legacy TEMPLATES shape');
+}
+
+// ---------- week over week ----------
+{
+  const D = (w, r, t) => ({ w, r, rir: '', done: true, t: t || '' });
+  const last = C.perfSummary([D(185, 8), D(185, 8), D(185, 11), D(95, 12, 'W')], { mode: 'ext' });
+  assert.strictEqual(last.n, 3, 'warm-ups are not hard sets');
+  assert.strictEqual(last.reps, 27); assert.strictEqual(last.vol, 185 * 27);
+  assert.deepStrictEqual(last.top, { w: 185, r: 11 });
+  assert.ok(Math.abs(last.e1 - 185 * (1 + 11 / 30)) < 0.01);
+  // drop sets count toward reps/volume but not e1RM
+  const withDrop = C.perfSummary([D(185, 8), D(300, 1, 'D')], { mode: 'ext' });
+  assert.ok(Math.abs(withDrop.e1 - 185 * (1 + 8 / 30)) < 0.01); assert.strictEqual(withDrop.n, 2);
+  // up: 200x6 (e1 240) vs 185x11 (e1 252.8) is down ~5%; 200x9 is up
+  let c = C.wowCompare(last, C.perfSummary([D(200, 6)], { mode: 'ext' }));
+  assert.strictEqual(c.dir, 'down'); assert.strictEqual(c.basis, 'e1');
+  c = C.wowCompare(last, C.perfSummary([D(200, 9)], { mode: 'ext' }));
+  assert.strictEqual(c.dir, 'up'); assert.ok(c.pct > 0);
+  c = C.wowCompare(last, C.perfSummary([D(185, 11)], { mode: 'ext' }));
+  assert.strictEqual(c.dir, 'flat'); assert.strictEqual(c.pct, 0);
+  assert.strictEqual(C.wowCompare(last, C.perfSummary([], { mode: 'ext' })), null, 'nothing done yet');
+  // bodyweight lift with no weigh-ins: e1 is zero for assisted, falls back to reps on shared sets
+  const a1 = C.perfSummary([D(40, 8), D(40, 7)], { mode: 'assist', bw: 0 }), a2 = C.perfSummary([D(40, 9)], { mode: 'assist', bw: 0 });
+  c = C.wowCompare(a1, a2); assert.strictEqual(c.basis, 'reps'); assert.strictEqual(c.dir, 'up'); assert.strictEqual(c.diff, 1);
+  // assisted with bodyweight: less assistance at the same reps is stronger
+  c = C.wowCompare(C.perfSummary([D(50, 8)], { mode: 'assist', bw: 180 }), C.perfSummary([D(40, 8)], { mode: 'assist', bw: 180 }));
+  assert.strictEqual(c.dir, 'up');
+  // trend: +2/week for 4 weeks -> ~+2/wk, needs 3 points over a week
+  const t0 = Date.UTC(2026, 10, 1), wk = C.WEEK;
+  const tr = C.e1Trend([0, 1, 2, 3].map(i => ({ t: t0 + i * wk, e1: 200 + 2 * i })));
+  assert.ok(Math.abs(tr.perWeek - 2) < 1e-6); assert.ok(Math.abs(tr.base - 206) < 1e-6); assert.ok(Math.abs(tr.at(4) - 214) < 1e-6);
+  assert.strictEqual(C.e1Trend([{ t: t0, e1: 200 }, { t: t0 + 864e5, e1: 210 }]), null, 'two points: no trend');
+  assert.strictEqual(C.e1Trend([0, 1, 2].map(i => ({ t: t0 + i * 864e5, e1: 200 + i }))), null, 'under a week: no trend');
+  // a crazy jump is clamped to 5%/week
+  const wild = C.e1Trend([0, 1, 2].map(i => ({ t: t0 + i * wk, e1: 100 + 50 * i })));
+  assert.ok(Math.abs(wild.pct - 5) < 0.11, 'clamped ' + wild.pct);
+  assert.strictEqual(C.weightFor(240, 8, 2, 5), 180);
+}
+console.log('templates + week-over-week: all tests passed');
