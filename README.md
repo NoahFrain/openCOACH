@@ -6,11 +6,11 @@ Training, nutrition and bodyweight in one offline-first web app for iPhone and A
 
 | Tab | What's there |
 |---|---|
-| **Today** | Next workout this week (or resume one in progress), today's intake vs. targets, trend weight + weigh-in. Install tip, backup reminder and weekly check-in appear here |
-| **Train** | Workout · Mesocycle · Templates · Progress. The sub-nav hides mid-workout and inside the mesocycle wizard / template editor |
+| **Today** | Next workout this week (or resume one in progress) with a *Quick workout* button, today's intake vs. targets, trend weight + weigh-in. Install tip, backup reminder and weekly check-in appear here |
+| **Train** | Workout · Mesocycle · Progress. The sub-nav hides mid-workout and inside the mesocycle wizard |
 | **Food** | Log · Planner · Plan & Coach |
 | **Body** | Weigh-ins, trend weight, body composition, adaptive expenditure, intake history |
-| **More** | Backup / restore, CSV exports, appearance, units, Nutrition (sex, meals), training settings, food databases, Libraries (exercise and food library, each on its own page), workout history, replay tutorial, erase all |
+| **More** | Backup / restore, CSV exports, appearance, units, Nutrition (sex, meals), training settings, food databases, Libraries (exercise library, food library and Templates, each on its own page), workout history, replay tutorial, erase all |
 
 ## Store apps (iOS / Android)
 
@@ -243,15 +243,15 @@ Every movement on a workout card carries an arrow comparing it with the last tim
 
 **⋯ → Week over week** (or tap the arrow) shows last time vs. today (best e1RM, top set, hard sets, total reps, volume; totals get a verdict only once today has as many sets), the next prescription if you finish like this (double progression on today's sets), and an e1RM trend: least squares over the last 8 sessions + today, clamped to ±5%/week, projected 4 weeks with the matching 2-RIR working weight. `perfSummary`, `wowCompare`, `e1Trend` in `gains-core.js`.
 
-### Templates (Train → Templates)
+### Templates (More → Libraries → Templates)
 
-- **Programs:** whole mesocycles. Built in: Upper/Lower 4-day, PPL 6-day, PPL 3-day, Full Body 3-day, Minimalist 2-day, Bro Split 5-day, Superhero 5-day (side delts/back/chest priority), Glute Builder 4-day, Hourglass 5-day, Full Body Sculpt 3-day. *Use this program* loads it (days, sets, rep ranges, priorities, weeks) into the builder to tweak and start. Save your own from Mesocycle or the builder (*Save as program template*). Also reachable from New mesocycle → *Start from a program*, and the custom builder's *Load template*.
+- **Programs:** whole mesocycles. Built in: Upper/Lower 4-day, PPL 6-day, PPL 3-day, Full Body 3-day, Minimalist 2-day, Bro Split 5-day, Superhero 5-day (side delts/back/chest priority), and *For the girls*: Glute Builder 4-day, Hourglass 5-day, Full Body Sculpt 3-day. *Use this program* loads it (days, sets, rep ranges, priorities, weeks) into the builder to tweak and start. Make your own with *+ New program template* (the mesocycle builder in template mode: *Save template* instead of *Start*), edit it from its preview, or save one from Mesocycle or the builder (*Save as program template*). Also reachable from New mesocycle → *Start from a program*, and the custom builder's *Load template*.
 - **Workouts:** single sessions outside the mesocycle. Built in: Upper, Lower, Push, Pull, Legs, Pool Party Pump (45 s rest, high reps), Full Body Express, Arm Farm, Glute Day, Hotel Gym. Make your own with *+ New template*, *Customize a copy*, *Save as template* during a quick workout, or *Save as workout* on a mesocycle day. A template's rest overrides each exercise's default for that session.
 - Built-ins reference exercises by name (`PROGRAMS`, `WORKOUTS` in `gains-core.js`); a seed exercise you deleted is re-added when a template needs it.
 
 ### Quick workout
 
-Train → Workout → *Quick workout* (also on Today with no block): an empty workout or any workout template. Not tied to the mesocycle: no volume feedback, not counted in *Sets this week*, shown in history with a *Quick* chip. *+ Add exercise* works in every workout (this session only).
+Today → training card → *Quick workout* opens the picker: an empty workout (build it as you go) or any workout template. Not tied to the mesocycle: no volume feedback, not counted in *Sets this week*, shown in history with a *Quick* chip. *+ Add exercise* works in every workout (this session only).
 
 ### Progress
 
@@ -337,8 +337,9 @@ Static files: upload the folder to any HTTPS host (e.g. GitHub Pages), open it i
 ### v1.9 — 2026-12-03
 - **Multi-select food logging:** tap ＋ on foods (local, online or scanned) to pick several, set each amount on one review screen, log them together.
 - **Week-over-week arrows** on every exercise card, with a detail + projection sheet in the ⋯ menu.
-- **Program templates:** 10 built-in mesocycles (classics, bro split, superhero, women's splits) plus your own saved programs.
-- **Quick workouts** from built-in or saved workout templates, or from scratch; *+ Add exercise* mid-workout.
+- **Program templates:** 10 built-in mesocycles (classics, bro split, superhero, *For the girls*) plus your own, built from scratch or saved from a block. Under More → Libraries → Templates.
+- **Quick workouts** from the Today card: built-in or saved workout templates, or from scratch; *+ Add exercise* mid-workout.
+- **Floating tab bar**; long exercise names end in … before the swap button.
 
 ### v1.8 — 2026-11-29
 - **Meal planner** (Food → Planner): per-meal targets (even or custom %), auto-filled food options with solved portions, lockable amounts, log a planned meal in one tap.
