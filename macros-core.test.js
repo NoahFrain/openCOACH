@@ -283,3 +283,19 @@ test('food roles and meal suggestions', () => {
   const second = C.suggestFoods(foods, {}, 'Lunch', { today, avoid: new Set([first.p]) });
   assert.notEqual(first.p, second.p);
 });
+
+test('mealTargets by macro: each macro spread on its own, calories follow the macros', () => {
+  const plan = { kcal: 2400, p: 200, c: 250, f: 70 };
+  const mt = C.mealTargets(plan, ['A', 'B'], {}, { mode: 'macro', mp: { A: { p: 50, c: 80, f: 20 }, B: { p: 50, c: 20, f: 80 } } });
+  assert.deepStrictEqual(mt.map(x => [x.p, x.c, x.f]), [[100, 200, 14], [100, 50, 56]]);
+  const mk = [4 * 100 + 4 * 200 + 9 * 14, 4 * 100 + 4 * 50 + 9 * 56];
+  assert.ok(Math.abs(mt[0].kcal - 2400 * mk[0] / (mk[0] + mk[1])) <= 1);
+  assert.ok(Math.abs(mt[0].kcal + mt[1].kcal - 2400) <= 1, 'calories still add up to the day');
+  // a blank macro column spreads evenly; shares not adding to 100 are scaled
+  const ev = C.mealTargets(plan, ['A', 'B', 'C', 'D'], {}, { mode: 'macro', mp: { A: { p: 2, c: 0, f: 0 }, B: { p: 1 }, C: { p: 1 } } });
+  assert.deepStrictEqual(ev.map(x => x.p), [100, 50, 50, 0]);
+  assert.deepStrictEqual(ev.map(x => x.c), [63, 63, 63, 63].map((v, i) => Math.round(250 / 4)));
+  // calorie mode exposes the same share per macro
+  assert.strictEqual(C.mealTargets(plan, ['A', 'B'], { A: 75, B: 25 })[0].sp.f, 0.75);
+});
+

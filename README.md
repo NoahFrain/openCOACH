@@ -83,7 +83,7 @@ gains: {
 
 ```js
 macros: {
-  settings: { unit, waterUnit, showRemaining, waterGoalOz, usdaKey, cycle, cycleShift, meals: [names], split: { mode: 'even' | 'custom', pct: { meal: % } } },  // usdaKey never exported
+  settings: { unit, waterUnit, showRemaining, waterGoalOz, usdaKey, cycle, cycleShift, meals: [names], split: { mode: 'even' | 'custom' | 'macro', pct: { meal: % }, mp: { meal: { p, c, f } } } },  // usdaKey never exported
   profile, goal, plan, lastCheckIn,                                         // goal.mode: lose | maintain | gain | manual
   planHist: [ { from: 'YYYY-MM-DD', plan, cycle: { on, shift } } ],        // every target change
   dayTgt:   { 'YYYY-MM-DD': { kcal, p, c, f, fiber, dayKind, dayShift } }, // targets frozen once a logged day ends
@@ -268,13 +268,14 @@ Filterable by priority tier and by current mesocycle vs. all time.
   - Inputs: body stats with optional body fat %, target weight, weekly pace or target date, protein tier, carb/fat split.
   - Sex is asked once, on first setup; after that it's changed in More → Nutrition.
 - **Manual targets:** enter calories, protein, carbs, fat and fiber yourself (wizard option, or *Enter targets manually* on Plan & Coach). Typing calories fills carbs; changing a macro updates calories. Check-ins are off in this mode; *Switch to a goal* turns coaching back on.
-- **Planner** (Food → Planner): splits the day's targets (training/rest aware) across your meals, evenly or by custom %. *Fill* picks a protein, carb and fat source per meal (what you've logged in that meal most, then favorites, then sensible seeds; protein varies across meals) and `solveGrams` sizes them by non-negative least squares on kcal-weighted P/C/F error. Typing an amount locks it (*set*) and the rest re-solves around it; *Log to today* adds the meal to that day.
+- **Planner** (Food → Planner): splits the day's targets (training/rest aware) across your meals with a split matrix (meals × kcal / protein / carbs / fat). *By calories*: one % per meal, macros follow. *By macro*: protein, carbs and fat each get their own % per meal and the meal's calories follow (e.g. carbs around training). Columns that don't add to 100% are scaled; *Even* resets. `mealTargets(plan, meals, pct, { mode: 'macro', mp })`. *Fill* picks a protein, carb and fat source per meal (what you've logged in that meal most, then favorites, then sensible seeds; protein varies across meals) and `solveGrams` sizes them by non-negative least squares on kcal-weighted P/C/F error. Typing an amount locks it (*set*) and the rest re-solves around it; *Log to today* adds the meal to that day.
 - **Adaptive expenditure and weekly check-in:** an EWMA weight trend (gaps linearly interpolated) plus rolling intake gives an adaptive TDEE. Every 7 days, review the proposed targets and **Apply** or **Keep current**.
 - **Coaching days.** Only finished days feed the expenditure model.
   - A day counts when it's before today and either marked **complete** or logged at ≥ max(400 kcal, 50% of target).
   - **Exclude** removes a day regardless.
   - The status card at the bottom of each Log day shows and overrides this.
 - **Logging:** + Add per meal.
+  - **⋯ on each meal:** *Copy meal* / *Paste here* (an in-app clipboard: copy on one day, paste into any meal on any day), *Copy to another day…* (date + meal), *Copy from another day…* (into this meal), *Clear meal*.
   - **Pick several at once:** tap ＋ on any food to start a selection (rows then tick on tap); the sticky bar shows the running total; *Review* sets each amount (servings or grams) and the meal, then logs them all. Scanning while picking adds the scanned food to the selection.
   - Favorites, Recent and Frequent lists.
   - Quick Add, Saved Meals / recipes.
@@ -333,6 +334,12 @@ node --test macros-core.test.js
 Static files: upload the folder to any HTTPS host (e.g. GitHub Pages), open it in Safari or Chrome, and add it to the home screen. Bump `V` in `sw.js` and `BUILD` in `app.js` on each release.
 
 ## Changelog
+
+### v1.10 — 2026-12-03
+- **Planner split matrix:** spread the day by calories or by macro, per meal.
+- **Meal ⋯ menu** on the Log: copy / paste meals across meals and days, copy to or from another day, clear.
+- **Multi-select:** the selection bar and the *Add N foods* button float as pills.
+- **Tab bar on Today** sits at the same height as the other tabs (short pages now scroll by a hair so iOS anchors the bar the same way).
 
 ### v1.9 — 2026-12-03
 - **Multi-select food logging:** tap ＋ on foods (local, online or scanned) to pick several, set each amount on one review screen, log them together.

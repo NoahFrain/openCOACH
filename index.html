@@ -573,8 +573,17 @@ button.msel{width:32px;min-height:32px;height:32px;padding:0;border-radius:99px;
 button.msel.on{background:var(--acc);border-color:var(--acc);color:#fff}
 .li.li-on{background:var(--acc-soft);margin:0 -8px;padding-left:10px;padding-right:8px;border-radius:10px}
 .msel-hint{display:inline-flex;width:16px;height:16px;border-radius:99px;border:1.5px solid var(--line2);align-items:center;justify-content:center;font-size:11px;line-height:1;color:var(--mut)}
-.msel-bar{position:sticky;bottom:calc(-24px - var(--safe-area-inset-bottom,env(safe-area-inset-bottom)));display:flex;align-items:center;gap:8px;margin:10px -16px 0;padding:10px 16px calc(12px + var(--safe-area-inset-bottom,env(safe-area-inset-bottom)));background:var(--card);border-top:1px solid var(--line2);box-shadow:0 -10px 24px rgba(0,0,0,.25);z-index:2}
-[data-theme=light] .msel-bar{box-shadow:0 -8px 20px rgba(30,25,45,.1)}
+.msel-bar{
+  /* floats like the tab bar: same height off the bottom edge, glass pill */
+  display:flex;align-items:center;gap:6px;margin:14px -4px 0;padding:7px 7px 7px 18px;
+  background:rgba(44,43,52,.88);backdrop-filter:blur(22px) saturate(1.4);-webkit-backdrop-filter:blur(22px) saturate(1.4);
+  border:1px solid rgba(255,255,255,.09);border-radius:999px;
+  box-shadow:0 12px 32px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.06);z-index:2}
+.msel-stick,.msel-bar.msel-go{position:sticky;bottom:calc(var(--tabs-b) - 24px - var(--sab));z-index:2}
+.msel-bar button{border-radius:999px}
+.msel-bar .pri{padding-left:18px;padding-right:18px}
+.msel-bar.msel-go{padding:7px}
+[data-theme=light] .msel-bar{background:rgba(246,245,249,.82);border-color:rgba(30,25,45,.08);box-shadow:0 10px 28px rgba(30,25,45,.16),inset 0 1px 0 rgba(255,255,255,.6)}
 .msel-row{padding:10px 0;border-bottom:1px solid var(--line)}
 .msel-row select,.msel-row input{min-height:40px}
 /* workout card title: long names end in … before the swap / ⋯ buttons */
@@ -583,6 +592,20 @@ button.ex-hd{min-width:0;flex:1 1 0;overflow:hidden}
 .ex-nm{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 /* quick workout row on the Today training card */
 button.qk-row{width:100%;justify-content:flex-start;gap:12px;margin-top:12px;padding:8px 10px;min-height:54px;border-radius:14px;background:var(--card2);white-space:normal}
+/* meal split matrix (Food → Planner) */
+.mx-wrap{overflow-x:auto;margin:0 -4px}
+table.mx{font-size:13px;table-layout:fixed;min-width:300px}
+table.mx th{padding:4px 3px 6px;text-align:center}
+table.mx th:first-child{text-align:left;width:27%}
+table.mx td{padding:6px 3px;text-align:center;vertical-align:top}
+table.mx td.mx-meal{text-align:left;color:var(--tx2);font-weight:600;padding-top:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+table.mx td.num{padding-top:13px}
+table.mx input{min-height:38px;padding:4px 2px;text-align:center;font-weight:600;font-variant-numeric:tabular-nums}
+.mx-sub{font-size:11px;color:var(--mut);margin-top:3px;font-variant-numeric:tabular-nums;font-weight:400}
+tr.mx-tot td{border-top:1px solid var(--line2)}
+.warn-tx{color:var(--warn)}
+/* iOS anchors fixed bars higher on pages that can't scroll: keep every page at least a hair taller than the screen */
+body{box-sizing:border-box;min-height:calc(100vh + 1px);min-height:calc(100lvh + 1px)}
 </style>
 </head>
 <body>

@@ -14,6 +14,12 @@
   const clone = (o) => JSON.parse(JSON.stringify(o));
 
   const ICONS = {
+    dots: '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>',
+    copy: '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',
+    paste: '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4.5" width="14" height="16.5" rx="2.5"/><path d="M9 4.5V3.5h6v1M9 12h6M9 16h4"/></svg>',
+    send: '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="13" height="15" rx="2.5"/><path d="M3.5 9.5h13M8 3v4M12 3v4M15 15h6M18.5 12.5L21 15l-2.5 2.5"/></svg>',
+    fetch: '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7.5" y="5" width="13" height="15" rx="2.5"/><path d="M7.5 9.5h13M12 3v4M16 3v4M2.5 15h6M6 12.5L8.5 15 6 17.5"/></svg>',
+    trash: '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>',
     log: '<svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="18.5" cy="18" r="2.5"/></svg>',
     plan: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><path d="M12 3.5V6M12 18v2.5M3.5 12H6M18 12h2.5"/></svg>',
     body: '<svg viewBox="0 0 24 24"><path d="M4 19h16M5 15l4.5-4.5 3.5 3 6-7"/><path d="M15.5 6.5H19V10"/></svg>',
@@ -26,7 +32,7 @@
   function fresh() {
     return {
       v: SV,
-      settings: { unit: 'lb', waterUnit: 'oz', showRemaining: true, waterGoalOz: 96, usdaKey: '', cycle: false, cycleShift: 250, meals: C.MEALS.slice(), split: { mode: 'even', pct: {} } },
+      settings: { unit: 'lb', waterUnit: 'oz', showRemaining: true, waterGoalOz: 96, usdaKey: '', cycle: false, cycleShift: 250, meals: C.MEALS.slice(), split: { mode: 'even', pct: {}, mp: {} } },
       profile: { sex: 'male', age: 30, heightIn: 70, startWeightLb: 180, bfPct: '', activity: 'moderate' },
       goal: null,
       plan: null,
@@ -53,7 +59,8 @@
     m.dayMeta = j.dayMeta || {};
     m.dayType = j.dayType || {};
     m.settings.meals = C.mealList(m.settings);
-    m.settings.split = Object.assign({ mode: 'even', pct: {} }, m.settings.split || {});
+    m.settings.split = Object.assign({ mode: 'even', pct: {}, mp: {} }, m.settings.split || {});
+    if (!m.settings.split.mp || typeof m.settings.split.mp !== 'object') m.settings.split.mp = {};
     m.planHist = Array.isArray(j.planHist) ? j.planHist.filter(h => h && typeof h.from === 'string' && h.plan).sort((a, b) => a.from.localeCompare(b.from)) : [];
     // before history existed every day showed the current plan; start the history from it
     if (m.plan && !m.planHist.length) m.planHist = [{ from: '', plan: m.plan, cycle: { on: !!m.settings.cycle, shift: m.settings.cycleShift } }];
@@ -541,7 +548,7 @@
       h += `<div class="card">
         <div class="row" style="margin-bottom:${mItems.length ? '8px' : '0'}">
           <div class="sp"><b style="font-size:15px">${esc(meal)}</b>${mItems.length ? `<div class="xs mut num" style="margin-top:2px">${r0(mt.kcal)} kcal · P ${r0(mt.p)} · C ${r0(mt.c)} · F ${r0(mt.f)}</div>` : ''}</div>
-          <button class="sm" onclick="M.openAdd(${js(meal)})">+ Add</button>
+          <button class="ico ghost" aria-label="${esc(meal)} options" onclick="M.mealMenu(${js(meal)})">${ICONS.dots}</button><button class="sm" onclick="M.openAdd(${js(meal)})">+ Add</button>
         </div>`;
       mItems.forEach(e => {
         const n = C.entryNutrients(e, FOOD);
@@ -673,28 +680,57 @@
     return { items, foods, grams: sol.grams, tot: sol.tot };
   }
   const offBy = (got, want) => { const d = r0(got - want); return Math.abs(d) <= Math.max(3, want * 0.06) ? '' : ` <span style="color:var(--warn)">(${d > 0 ? '+' : ''}${d})</span>`; };
+  /** Per-meal targets under the current split. split.mode: 'even' | 'custom' (by calories, pct per meal) | 'macro' (mp: {meal: {p, c, f}} %) */
+  function mealTgts(plan, ml) {
+    const sp = S.settings.split;
+    return C.mealTargets(plan, ml, sp.mode === 'custom' ? sp.pct : {}, sp.mode === 'macro' ? { mode: 'macro', mp: sp.mp } : null);
+  }
+  const pc1 = (x) => Math.round(x * 10) / 10;
+  /** The split matrix: meals × kcal / P / C / F. By calories: one % per meal, macros follow. By macro: a % per macro per meal, calories follow. */
+  function splitMatrixHTML(plan, ml, mt) {
+    const sp = S.settings.split, byM = sp.mode === 'macro';
+    const inp = (v, act) => `<input type="number" inputmode="decimal" step="any" min="0" max="100" value="${v}" onfocus="Shell.fzIn(this)" onblur="Shell.fzOut(this)" onchange="${act}">`;
+    const tot = (k) => byM ? ml.reduce((a, x) => a + (+((sp.mp[x] || {})[k]) || 0), 0) : sp.mode === 'custom' ? ml.reduce((a, x) => a + (+sp.pct[x] || 0), 0) : 100;
+    const totCell = (v, sub) => `<td class="num"><b class="${Math.abs(v - 100) < 0.6 ? '' : 'warn-tx'}">${pc1(v)}%</b><div class="mx-sub">${sub}</div></td>`;
+    let h = `<div class="seg" style="margin-bottom:10px"><button class="${byM ? '' : 'on'}" onclick="M.pSplit('cal')">By calories</button><button class="${byM ? 'on' : ''}" onclick="M.pSplit('macro')">By macro</button></div>
+      <div class="mx-wrap"><table class="mx"><tr><th>Meal</th><th>Kcal</th><th>Protein</th><th>Carbs</th><th>Fat</th></tr>`;
+    ml.forEach((x, i) => {
+      const t = mt[i], g = (k) => `<div class="mx-sub">${t[k]}g</div>`;
+      if (byM) {
+        const v = (k) => { const c = (sp.mp[x] || {})[k]; return c == null ? 0 : c; };
+        h += `<tr><td class="mx-meal">${esc(x)}</td><td class="num"><b>${t.kcal}</b><div class="mx-sub">${pc1(t.share * 100)}%</div></td>`
+          + ['p', 'c', 'f'].map(k => `<td>${inp(v(k), `M.pMp(${js(x)},'${k}',this.value)`)}${g(k)}</td>`).join('') + '</tr>';
+      } else {
+        const v = sp.mode === 'custom' ? (+sp.pct[x] || 0) : pc1(t.share * 100);
+        h += `<tr><td class="mx-meal">${esc(x)}</td><td>${inp(v, `M.pPct(${js(x)},this.value)`)}<div class="mx-sub">${t.kcal}</div></td><td class="num mut">${t.p}g</td><td class="num mut">${t.c}g</td><td class="num mut">${t.f}g</td></tr>`;
+      }
+    });
+    h += byM ? `<tr class="mx-tot"><td class="mx-meal">Total</td><td class="num"><b>${plan.kcal}</b><div class="mx-sub">kcal</div></td>${totCell(tot('p'), plan.p + 'g')}${totCell(tot('c'), plan.c + 'g')}${totCell(tot('f'), plan.f + 'g')}</tr>`
+      : `<tr class="mx-tot"><td class="mx-meal">Total</td>${totCell(tot('k'), plan.kcal)}<td class="num mut">${plan.p}g</td><td class="num mut">${plan.c}g</td><td class="num mut">${plan.f}g</td></tr>`;
+    h += '</table></div>';
+    const off = byM ? ['p', 'c', 'f'].some(k => Math.abs(tot(k) - 100) >= 0.6) : Math.abs(tot('k') - 100) >= 0.6;
+    h += `<div class="row" style="margin-top:8px;gap:8px"><div class="xs mut sp">${byM ? 'Percent of each macro per meal; calories follow. E.g. more carbs around training, less fat right before it.' : 'Percent of the day’s calories per meal; protein, carbs and fat follow.'}${off ? ' <span class="warn-tx">Columns that don’t add to 100% are scaled.</span>' : ''}</div><button class="sm ghost" onclick="M.pEven()">Even</button></div>`;
+    return h;
+  }
   function viewPlanner() {
     const dk = ui.pdate, plan = dayPlan(dk);
     let h = brandBar() + '<h1>Meal planner</h1>';
     h += `<div class="row" style="margin-bottom:12px"><button class="ico" onclick="M.pShift(-1)">‹</button><div class="sp" style="text-align:center"><b style="font-size:16px">${esc(dayLabel(dk))}</b></div><button class="ico" onclick="M.pShift(1)">›</button></div>`;
     if (!plan) return h + `<div class="card hero"><b style="font-size:17px">Set targets to plan meals</b><p class="sm" style="margin-top:6px">The planner splits your daily calories and macros across your meals, then sizes portions of the foods you pick to hit each one.</p><div class="g2"><button class="pri" onclick="M.startWiz()">Set a goal</button><button onclick="M.startManual()">Enter targets</button></div></div>`;
-    const ml = meals(), sp = S.settings.split, custom = sp.mode === 'custom';
-    const mt = C.mealTargets(plan, ml, custom ? sp.pct : {});
+    const ml = meals(), sp = S.settings.split, custom = sp.mode !== 'even';
+    const mt = mealTgts(plan, ml);
     const rows = ml.map((meal, i) => plannerMeal(meal, mt[i]));
     const sum = C.sumNutrients(rows.map(r => r.tot));
-    const pctTot = ml.reduce((a, x) => a + Math.max(0, +sp.pct[x] || 0), 0);
     h += `<div class="card hero">
       <div class="row"><div class="sp"><div class="xs mut" style="text-transform:uppercase;letter-spacing:.08em">Day target${plan.dayKind ? ` · ${plan.dayKind === 'train' ? 'Training' : 'Rest'} day` : ''}</div><b class="num" style="font-size:20px">${plan.kcal} kcal</b> <span class="xs mut num">P ${plan.p} · C ${plan.c} · F ${plan.f}</span></div></div>
       <div class="xs mut num" style="margin-top:6px">Planned: <b style="color:var(--tx)">${r0(sum.kcal)} kcal</b>${offBy(sum.kcal, plan.kcal)} · P ${r0(sum.p)}${offBy(sum.p, plan.p)} · C ${r0(sum.c)}${offBy(sum.c, plan.c)} · F ${r0(sum.f)}${offBy(sum.f, plan.f)}</div>
-      <div class="xs mut" style="margin:12px 0 4px">Split across meals</div>
-      <div class="seg" style="margin-bottom:${custom ? '10px' : '0'}"><button class="${custom ? '' : 'on'}" onclick="M.pSplit('even')">Even</button><button class="${custom ? 'on' : ''}" onclick="M.pSplit('custom')">Custom %</button></div>
-      ${custom ? `<div class="g${Math.min(4, ml.length)}">${ml.map(x => `<label class="xs mut">${esc(x)}<input type="number" inputmode="numeric" min="0" max="100" value="${+sp.pct[x] || 0}" onchange="M.pPct(${js(x)},this.value)"></label>`).join('')}</div>
-        <div class="xs ${Math.round(pctTot) === 100 ? 'mut' : ''} num" style="margin-top:6px;${Math.round(pctTot) === 100 ? '' : 'color:var(--warn)'}">Total ${r0(pctTot)}%${Math.round(pctTot) === 100 ? '' : ': shares are scaled to 100%'}</div>` : ''}
+      <div class="xs mut" style="margin:12px 0 6px">Split across meals</div>
+      ${splitMatrixHTML(plan, ml, mt)}
       <div class="g2" style="margin-top:12px"><button onclick="M.pFillAll()">Fill all meals</button><button class="ghost" onclick="M.pClearAll()">Clear plan</button></div>
     </div>`;
     ml.forEach((meal, i) => {
       const t = mt[i], r = rows[i], logged = C.dayTotals((S.logs[dk] || []).filter(e => e.meal === meal), FOOD);
-      h += `<div class="card"><div class="row" style="margin-bottom:${r.items.length ? '6px' : '0'}"><div class="sp"><b style="font-size:15px">${esc(meal)}</b><div class="xs mut num" style="margin-top:2px">Target ${t.kcal} kcal · P ${t.p} · C ${t.c} · F ${t.f}${custom ? ` · ${r0(t.share * 100)}%` : ''}</div></div>
+      h += `<div class="card"><div class="row" style="margin-bottom:${r.items.length ? '6px' : '0'}"><div class="sp"><b style="font-size:15px">${esc(meal)}</b><div class="xs mut num" style="margin-top:2px">Target ${t.kcal} kcal · P ${t.p} · C ${t.c} · F ${t.f}${custom ? ` · ${pc1(t.share * 100)}%` : ''}</div></div>
         ${t.kcal > 0 ? `<button class="sm" onclick="M.pFill(${js(meal)})">${r.items.length ? 'Refill' : 'Fill'}</button>` : ''}</div>`;
       r.items.forEach((it, idx) => {
         const f = r.foods[idx], g = r.grams[idx], n = C.foodNutrients(f, g);
@@ -981,7 +1017,7 @@
           } else {
             body += `<div id="fl">${onlinePickList()}</div>`;
           }
-          body += `<div id="msel_wrap">${selBarHTML()}</div>`;
+          body += `<div id="msel_wrap" class="msel-stick">${selBarHTML()}</div>`;
         }
       } else if (sub === 'meals') {
         body += S.recipes.length ? S.recipes.map(rc => {
@@ -1094,6 +1130,31 @@
       </div></div>`;
     }
 
+    if (m.type === 'mealmenu') {
+      const items = (S.logs[ui.date] || []).filter(e => e.meal === m.meal), n = items.length, cl = ui.clip, t = C.dayTotals(items, FOOD);
+      const mi = (icon, label, sub, act, o) => `<button class="mi ${(o && o.cls) || ''}" ${o && o.off ? 'disabled' : ''} onclick="${act}"><span class="mi-ic">${icon}</span><span class="sp" style="text-align:left">${label}<span class="xs mut" style="display:block;font-weight:400;margin-top:1px">${sub}</span></span></button>`;
+      const clipWhat = cl ? `${esc(cl.meal)} · ${esc(cl.dk === ui.date ? 'this day' : dstr(cl.dk))} · ${cl.items.length} item${cl.items.length === 1 ? '' : 's'}` : '';
+      return `<div class="modal" onclick="if(event.target===this)M.closeModal()"><div class="sheet"><div class="xs mut" style="text-transform:uppercase;letter-spacing:.08em;margin:0 2px 2px">${esc(dayLabel(ui.date))}</div>
+        <div class="row" style="margin:0 2px 10px"><b class="sp" style="font-size:17px">${esc(m.meal)}</b>${n ? `<span class="xs mut num">${n} item${n === 1 ? '' : 's'} · ${r0(t.kcal)} kcal</span>` : ''}</div>
+        <div class="menu">
+          ${mi(ICONS.copy, 'Copy meal', n ? 'Then open ⋯ on any meal, any day, and paste' : 'Nothing logged here yet', `M.mealCopy(${js(m.meal)})`, { off: !n })}
+          ${mi(ICONS.paste, cl ? 'Paste here' : 'Paste', cl ? clipWhat : 'Copy a meal first', `M.mealPaste(${js(m.meal)})`, { off: !cl })}
+          ${mi(ICONS.send, 'Copy to another day…', n ? 'Pick a date and meal to send it to' : 'Nothing logged here yet', `M.mealToAsk(${js(m.meal)})`, { off: !n })}
+          ${mi(ICONS.fetch, 'Copy from another day…', 'Bring meals from a past day into ' + esc(m.meal), `M.openCopy(${js(m.meal)})`, { off: !copySources(ui.date).length })}
+          ${mi(ICONS.trash, 'Clear meal', n ? `Delete the ${n} item${n === 1 ? '' : 's'} in ${esc(m.meal)}` : 'Already empty', `M.mealClear(${js(m.meal)})`, { off: !n, cls: 'bad' })}
+        </div><button class="ghost" style="width:100%;margin-top:8px" onclick="M.closeModal()">Cancel</button></div></div>`;
+    }
+    if (m.type === 'mealto') {
+      const items = (S.logs[ui.date] || []).filter(e => e.meal === m.meal), quick = [[1, 'Tomorrow'], [-1, 'Yesterday'], [7, 'Next week']];
+      const there = (S.logs[m.dk] || []).filter(e => e.meal === m.into).length;
+      return `<div class="modal" onclick="if(event.target===this)M.closeModal()"><div class="sheet">
+        <div class="row" style="margin-bottom:10px"><b class="sp" style="font-size:17px">Copy ${esc(m.meal)} to…</b><button class="sm ghost" onclick="M.closeModal()">Close</button></div>
+        <div class="chips" style="margin-bottom:10px">${quick.map(([d, l]) => { const k = C.addDays(ui.date, d); return `<button class="chip ${m.dk === k ? 'sel' : ''}" onclick="M.mealToF('dk','${k}')">${l}</button>`; }).join('')}</div>
+        <div class="g2"><label class="xs mut">Date<input type="date" value="${esc(m.dk)}" onchange="M.mealToF('dk',this.value)"></label>
+        <label class="xs mut">Meal<select onchange="M.mealToF('into',this.value)">${mealOpts(m.into)}</select></label></div>
+        <div class="xs mut num" style="margin-top:10px">${items.length} item${items.length === 1 ? '' : 's'} → ${esc(m.into)} on ${esc(dayLabel(m.dk))}${there ? ` (adds to the ${there} already there)` : ''}</div>
+        <button class="pri" style="width:100%;margin-top:12px" onclick="M.mealToGo()">Copy ${items.length} item${items.length === 1 ? '' : 's'}</button></div></div>`;
+    }
     if (m.type === 'copy') {
       const src = S.logs[m.src] || [], into = m.into || '';
       const srcMeals = dayMeals(src).filter(x => src.some(e => e.meal === x));
@@ -1176,7 +1237,7 @@
     }).join('');
     h += `<div class="g4" id="ms_tot" style="margin:12px 0">${selKpis(t)}</div>
       <label class="xs mut">Log to<select onchange="M.setMeal(this.value);Shell.render()">${mealOpts(m.meal)}</select></label>
-      <button class="pri" style="width:100%;margin-top:12px" onclick="M.selCommit()">Add ${sel.length} food${sel.length === 1 ? '' : 's'} to ${esc(m.meal)}</button>`;
+      <div class="msel-bar msel-go"><button class="pri" style="flex:1" onclick="M.selCommit()">Add ${sel.length} food${sel.length === 1 ? '' : 's'} to ${esc(m.meal)}</button></div>`;
     return h;
   }
   const selLine = (n) => `${r0(n.kcal)} kcal · P ${r1(n.p)} · C ${r1(n.c)} · F ${r1(n.f)}`;
@@ -1244,6 +1305,11 @@
     return { kcal, p: pr, c: r0(p.c != null ? p.c : Math.max(0, (kcal - pr * 4 - f * 9) / 4)), f, fiber: r0(p.fiber || 30) };
   }
   /** Copy entries into the open Log day: same meal, or all into `into`. New ids; nutrients stay frozen. */
+  /** Add copies of entries to a day and meal: new ids, nutrients stay frozen as logged. */
+  function pasteInto(dk, meal, list) {
+    S.logs[dk] = (S.logs[dk] || []).concat(list.map(e => Object.assign(clone(e), { id: C.uid(), meal })));
+    save();
+  }
   function copyEntries(list, into) {
     if (!list.length) { toast('Nothing to copy'); return; }
     S.logs[ui.date] = (S.logs[ui.date] || []).concat(list.map(e => Object.assign(clone(e), { id: C.uid() }, into ? { meal: into } : {})));
@@ -1254,6 +1320,7 @@
     for (const dk in S.logs) for (const e of S.logs[dk] || []) if (e.meal === from) e.meal = to;
     if (S.mealPlan[from]) { S.mealPlan[to] = (S.mealPlan[to] || []).concat(S.mealPlan[from]); delete S.mealPlan[from]; }
     const pct = S.settings.split.pct; if (from in pct) { pct[to] = (+pct[to] || 0) + (+pct[from] || 0); delete pct[from]; }
+    const mp = S.settings.split.mp || {}; if (mp[from]) { if (!mp[to]) mp[to] = mp[from]; delete mp[from]; }
   }
 
   // ---------- actions ----------
@@ -1287,10 +1354,35 @@
       if (!prev.length) { toast('Nothing logged yesterday'); return; }
       copyEntries(prev, '');
     },
-    // --- Copy meals from any other day
-    openCopy() {
+    // --- Copy meals from any other day (into: a meal to put everything in, from a meal's ⋯ menu)
+    openCopy(into) {
       const src = copySources(ui.date)[0]; if (!src) { toast('No other days logged yet'); return; }
-      ui.modal = { type: 'copy', src, sel: {}, into: '' }; render();
+      ui.modal = { type: 'copy', src, sel: {}, into: into || '' }; render();
+    },
+    // --- per-meal ⋯ menu: an in-app clipboard for meals, plus copy to / from other days
+    mealMenu(meal) { ui.modal = { type: 'mealmenu', meal }; render(); },
+    mealCopy(meal) {
+      const items = (S.logs[ui.date] || []).filter(e => e.meal === meal); if (!items.length) return;
+      ui.clip = { dk: ui.date, meal, items: clone(items) }; ui.modal = null; render();
+      toast(`Copied ${meal}: ⋯ → Paste on any meal`);
+    },
+    mealPaste(meal) {
+      const cl = ui.clip; if (!cl) return;
+      pasteInto(ui.date, meal, cl.items); ui.modal = null; render();
+      toast(`Pasted ${cl.items.length} item${cl.items.length === 1 ? '' : 's'} into ${meal}`);
+    },
+    mealToAsk(meal) { ui.modal = { type: 'mealto', meal, dk: C.addDays(ui.date, 1), into: meal }; render(); },
+    mealToF(k, v) { if (!ui.modal || !v) return; ui.modal[k] = v; render(); },
+    mealToGo() {
+      const m = ui.modal, items = (S.logs[ui.date] || []).filter(e => e.meal === m.meal); if (!items.length) return;
+      if (m.dk === ui.date && m.into === m.meal && !confirm('That copies the meal onto itself (doubling it). Go ahead?')) return;
+      pasteInto(m.dk, m.into, items); ui.modal = null; render();
+      toast(`Copied ${m.meal} to ${m.into} · ${dstr(m.dk)}`);
+    },
+    mealClear(meal) {
+      const n = (S.logs[ui.date] || []).filter(e => e.meal === meal).length;
+      if (!n || !confirm(`Delete the ${n} item${n === 1 ? '' : 's'} in ${meal}?`)) return;
+      S.logs[ui.date] = S.logs[ui.date].filter(e => e.meal !== meal); ui.modal = null; save(); render(); toast(meal + ' cleared');
     },
     copyF(k, v) { if (!ui.modal) return; if (k === 'src') { if (!v) return; ui.modal.sel = {}; } ui.modal[k] = v; render(); },
     copyMeal(meal, on) { if (!ui.modal) return; ui.modal.sel[meal] = !!on; render(); },
@@ -1317,7 +1409,7 @@
       const ml = meals(); if (ml.length <= 1) return;
       const name = ml[i];
       if (!quiet && !confirm(`Remove "${name}" from your meals? Anything already logged to it stays on its day.`)) return;
-      ml.splice(i, 1); delete S.mealPlan[name]; delete S.settings.split.pct[name];
+      ml.splice(i, 1); delete S.mealPlan[name]; delete S.settings.split.pct[name]; if (S.settings.split.mp) delete S.settings.split.mp[name];
       save(); render();
     },
     mealsReset() {
@@ -1351,12 +1443,29 @@
 
     // --- Meal planner
     pShift(d) { ui.pdate = C.addDays(ui.pdate, d); render(); },
+    /** 'cal' | 'macro'. Switching to by-macro starts from the current calorie shares so nothing jumps. */
     pSplit(mode) {
       const sp = S.settings.split, ml = meals();
-      if (mode === 'custom' && !ml.some(x => +sp.pct[x] > 0)) { const each = Math.floor(100 / ml.length); ml.forEach((x, i) => { sp.pct[x] = i === ml.length - 1 ? 100 - each * (ml.length - 1) : each; }); }
-      sp.mode = mode === 'custom' ? 'custom' : 'even'; save(); render();
+      if (mode === 'macro') {
+        if (sp.mode !== 'macro') {
+          const plan = dayPlan(ui.pdate), mt = plan ? mealTgts(plan, ml) : ml.map(() => ({ share: 1 / ml.length }));
+          if (!ml.every(x => sp.mp[x])) ml.forEach((x, i) => { const v = pc1(mt[i].share * 100); sp.mp[x] = { p: v, c: v, f: v }; });
+        }
+        sp.mode = 'macro';
+      } else sp.mode = ml.some(x => +sp.pct[x] > 0) ? 'custom' : 'even';
+      save(); render();
     },
-    pPct(meal, v) { S.settings.split.pct[meal] = C.clamp(Math.round(+v || 0), 0, 100); save(); render(); },
+    pPct(meal, v) {
+      const sp = S.settings.split, ml = meals();
+      if (sp.mode !== 'custom') { ml.forEach(x => { sp.pct[x] = pc1(100 / ml.length); }); sp.mode = 'custom'; } // even → editable numbers
+      sp.pct[meal] = C.clamp(pc1(+v || 0), 0, 100); save(); render();
+    },
+    pMp(meal, k, v) { const mp = S.settings.split.mp; mp[meal] = Object.assign({ p: 0, c: 0, f: 0 }, mp[meal]); mp[meal][k] = C.clamp(pc1(+v || 0), 0, 100); save(); render(); },
+    pEven() {
+      const sp = S.settings.split, ml = meals(), v = pc1(100 / ml.length);
+      if (sp.mode === 'macro') ml.forEach(x => { sp.mp[x] = { p: v, c: v, f: v }; }); else { sp.pct = {}; sp.mode = 'even'; }
+      save(); render();
+    },
     pFill(meal, avoid) {
       if (!avoid) { avoid = new Set(); for (const k in S.mealPlan) if (k !== meal) (S.mealPlan[k] || []).forEach(it => avoid.add(it.foodId)); }
       const s = C.suggestFoods(visibleFoods(), S.logs, meal, { avoid });
@@ -1369,7 +1478,7 @@
       const ml = meals(), empty = ml.filter(x => !(S.mealPlan[x] || []).length);
       const todo = empty.length ? empty : (confirm('Every meal already has foods. Replace them all with new picks?') ? ml : []);
       if (!todo.length) return;
-      const plan = dayPlan(ui.pdate), sp = S.settings.split, mt = plan ? C.mealTargets(plan, ml, sp.mode === 'custom' ? sp.pct : {}) : [];
+      const plan = dayPlan(ui.pdate), sp = S.settings.split, mt = plan ? mealTgts(plan, ml) : [];
       const avoid = new Set(); for (const k in S.mealPlan) if (!todo.includes(k)) (S.mealPlan[k] || []).forEach(it => avoid.add(it.foodId));
       todo.forEach(x => { const t = mt[ml.indexOf(x)]; if (!t || t.kcal > 0) M.pFill(x, avoid); });
     },
@@ -1386,7 +1495,7 @@
       if (it.lock) it.lock = false;
       else { // keep the amount it's showing now
         const plan = dayPlan(ui.pdate), ml = meals(), sp = S.settings.split;
-        const t = plan ? C.mealTargets(plan, ml, sp.mode === 'custom' ? sp.pct : {})[ml.indexOf(meal)] : null;
+        const t = plan ? mealTgts(plan, ml)[ml.indexOf(meal)] : null;
         it.grams = t ? plannerMeal(meal, t).grams[idx] : it.grams; it.lock = true;
       }
       save(); render();
@@ -1406,7 +1515,7 @@
     },
     pLog(meal) {
       const plan = dayPlan(ui.pdate), ml = meals(), sp = S.settings.split; if (!plan) return;
-      const t = C.mealTargets(plan, ml, sp.mode === 'custom' ? sp.pct : {})[ml.indexOf(meal)], r = plannerMeal(meal, t);
+      const t = mealTgts(plan, ml)[ml.indexOf(meal)], r = plannerMeal(meal, t);
       const list = S.logs[ui.pdate] || (S.logs[ui.pdate] = []); let n = 0;
       r.items.forEach((it, i) => { const g = r.grams[i], f = r.foods[i]; if (g > 0) { list.push({ id: C.uid(), meal, foodId: f.id, grams: r1(g), snap: C.snapFood(f) }); n++; } });
       save(); toast(n ? `Logged ${n} item${n === 1 ? '' : 's'} to ${meal}` : 'Nothing to log'); render();
