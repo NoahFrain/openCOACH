@@ -96,6 +96,31 @@
   function reindex() { FOOD = Object.fromEntries(S.foods.map(f => [f.id, f])); }
   reindex();
   const visibleFoods = () => S.foods.filter(f => !f.hidden);
+
+  // ---------- Bundled food catalog: curated chain menus + OpenNutrition + USDA basics. On-device, no key ----------
+  // data/*.json are built by the "Food data" GitHub Action; until they exist, search runs on chains + your library.
+  const FS = window.FoodSearch;
+  const BUNDLES = ['data/opennutrition.json', 'data/usda.json'];
+  const CATALOG = { chains: FS ? FS.chainFoods(window.CHAIN_MENUS || []) : [], lists: {}, index: null, loading: false, loaded: false };
+  function catalogIndex() {
+    if (!FS) return [];
+    if (!CATALOG.index) CATALOG.index = FS.catalogIndex(CATALOG.chains, ...Object.values(CATALOG.lists));
+    return CATALOG.index;
+  }
+  function loadCatalog() {
+    if (!FS || CATALOG.loading || CATALOG.loaded) return;
+    CATALOG.loading = true;
+    Promise.all(BUNDLES.map(u => fetch(u).then(r => (r.ok ? r.json() : null)).catch(() => null))).then(list => {
+      list.forEach((j, i) => { if (j && Array.isArray(j.rows)) CATALOG.lists[BUNDLES[i]] = FS.bundleFoods(j); });
+      CATALOG.index = null; CATALOG.loaded = true; CATALOG.loading = false;
+      if (ui.modal && ui.modal.type === 'add' && (ui.modal.q || '').trim() && $('#fl')) $('#fl').innerHTML = foodPickList();
+    });
+  }
+  /** your library, ranked by the same scorer: favorites and foods you log often float up */
+  function localIndex() {
+    const rf = C.recentFoods(S.logs, { limit: 30 }), rec = new Set(rf.recent), freq = new Set(rf.frequent);
+    return FS.makeIndex(visibleFoods(), { text: (f) => f.alt || '', brand: (f) => f.brand || '', boost: (f) => 4 + (f.fav ? 6 : 0) + (freq.has(f.id) ? 3 : 0) + (rec.has(f.id) ? 2 : 0) });
+  }
   const coachOpts = () => ({ dayMeta: S.dayMeta, planKcal: S.plan ? S.plan.kcal : 0, planKcalFor: basePlanKcal });
   const meals = () => S.settings.meals;
   /** A JS string literal safe inside a double-quoted HTML attribute (meal names are user text) */
@@ -934,9 +959,11 @@
   }
   function foodDbHTML() {
     return `<div class="card">
+      <div class="row" style="margin-bottom:8px"><b class="sm sp">Built-in food catalog</b><span class="chip ok-chip">No key needed</span></div>
+      <div class="xs mut" style="margin-bottom:10px">Search runs on this device: your foods, chain-restaurant menus copied from each chain's nutrition page, <a href="https://www.opennutrition.app" target="_blank" rel="noopener" onclick="if(window.Native){Native.open(this.href);return false}">OpenNutrition</a> (ODbL; thousands of common and restaurant foods) and USDA FoodData Central's basic foods (public domain). It works offline.${CATALOG.loaded ? ` Loaded: ${Object.values(CATALOG.lists).reduce((a, l) => a + l.length, 0) + CATALOG.chains.length} foods.` : ''}</div>
       <div class="row" style="margin-bottom:8px"><b class="sm sp">Open Food Facts</b><span class="chip ok-chip">No key needed</span></div>
-      <div class="xs mut" style="margin-bottom:10px">Open Food Facts is free and keyless (an account there isn't used by this app). Its search is limited to about 10 per minute; barcode lookups aren't. When it's down, searches fall back to USDA if you've added a key below.</div>
-      <label class="xs mut">USDA FoodData Central API key (optional — stored only on this device)<input type="password" placeholder="Paste your free data.gov / FDC API key" value="${esc(S.settings.usdaKey || '')}" onchange="M.setting('usdaKey',this.value.trim())"></label>
+      <div class="xs mut" style="margin-bottom:10px">Packaged foods and barcodes, © Open Food Facts contributors (ODbL). Press Search (Enter) to include it; its search is limited to about 10 a minute, barcode lookups aren't.</div>
+      <label class="xs mut">USDA API key (optional, rarely needed: adds USDA's branded-product search; basic foods are already built in — stored only on this device)<input type="password" placeholder="Paste your free data.gov / FDC API key" value="${esc(S.settings.usdaKey || '')}" onchange="M.setting('usdaKey',this.value.trim())"></label>
       <div class="xs mut" style="margin-top:8px">Get a free key at <a href="https://fdc.nal.usda.gov/api-key-signup" target="_blank" rel="noopener" onclick="if(window.Native){Native.open(this.href);return false}">fdc.nal.usda.gov/api-key-signup</a>. Any online food you log or scan is cached locally for offline use.</div>
     </div>`;
   }
@@ -1019,21 +1046,14 @@
             <button class="pri" style="width:100%;margin-top:12px" onclick="M.commitFood()">${m.editId ? 'Update entry' : 'Add to ' + esc(m.meal)}</button>
             ${m.editId ? `<button class="bad ghost" style="width:100%;margin-top:6px" onclick="M.delEntry('${m.editId}')">Delete entry</button>` : ''}</div>`;
         } else {
-          body += `<div class="chips" style="margin-bottom:8px">
-              <button class="chip ${src === 'local' ? 'sel' : ''}" onclick="M.setAddSrc('local')">Local (${visibleFoods().length})</button>
-              <button class="chip ${src === 'off' ? 'sel' : ''}" onclick="M.setAddSrc('off')">Open Food Facts</button>
-              <button class="chip ${src === 'usda' ? 'sel' : ''}" onclick="M.setAddSrc('usda')">USDA${S.settings.usdaKey ? '' : ' (key)'}</button>
-            </div>
-            <div class="row" style="margin-bottom:8px;gap:6px">
-              <input id="fq" placeholder="${src === 'local' ? 'Search local foods…' : 'Search ' + (src === 'off' ? 'Open Food Facts' : 'USDA FDC') + '…'}" value="${esc(m.q || '')}" oninput="M.fq(this.value)" onkeydown="if(event.key==='Enter'&&'${src}'!=='local')M.runOnlineSearch()">
-              ${src === 'local' ? `<button class="sm" onclick="M.openFoodEdit(null,true)">＋</button>` : `<button class="pri sm" onclick="M.runOnlineSearch()">Search</button>`}
+          // One search box: your library + bundled restaurants/common foods as you type; Enter adds Open Food Facts
+          loadCatalog();
+          body += `<div class="row" style="margin-bottom:8px;gap:6px">
+              <input id="fq" type="search" enterkeyhint="search" autocomplete="off" placeholder="Search foods, restaurants, brands…" value="${esc(m.q || '')}" oninput="M.fq(this.value)" onkeydown="if(event.key==='Enter'){this.blur();M.runOnlineSearch()}">
+              <button class="sm" title="New food" onclick="M.openFoodEdit(null,true)">＋</button>
             </div>`;
           if (!m.editId && !selOf().length) body += `<div class="xs dim" style="margin:-2px 2px 8px">Tap <b class="msel-hint">+</b> to pick several foods and log them together.</div>`;
-          if (src === 'local') {
-            body += `<div class="chips" style="margin-bottom:8px">${C.CATS.map(c => `<button class="chip ${m.cat === c ? 'sel' : ''}" onclick="M.fcat('${c}')">${c}</button>`).join('')}</div><div id="fl">${foodPickList()}</div>`;
-          } else {
-            body += `<div id="fl">${onlinePickList()}</div>`;
-          }
+          body += `<div class="chips" style="margin-bottom:8px">${C.CATS.map(c => `<button class="chip ${m.cat === c ? 'sel' : ''}" onclick="M.fcat('${c}')">${c}</button>`).join('')}</div><div id="fl">${foodPickList()}</div>`;
           body += `<div id="msel_wrap" class="msel-stick">${selBarHTML()}</div>`;
         }
       } else if (sub === 'meals') {
@@ -1282,28 +1302,43 @@
         + sec('Frequent', rf.frequent.map(id => FOOD[id]));
       return out + sec(out ? 'All foods' : 'Foods', visibleFoods().slice(0, 40));
     }
-    const hits = visibleFoods().filter(f => (!m.cat || f.cat === m.cat) && f.name.toLowerCase().includes(q))
-      .sort((a, b) => (b.fav ? 1 : 0) - (a.fav ? 1 : 0) || (a.name.toLowerCase().startsWith(q) ? 0 : 1) - (b.name.toLowerCase().startsWith(q) ? 0 : 1))
-      .slice(0, 45);
-    if (!hits.length) {
-      return `<div class="mut sm" style="padding:12px 0">No local match. <a href="#" onclick="M.setAddSrc('off');M.runOnlineSearch();return false">Search Open Food Facts →</a></div>`;
+    if (!FS) { // search module missing (shouldn't happen): plain substring match
+      return visibleFoods().filter(f => (!m.cat || f.cat === m.cat) && f.name.toLowerCase().includes(q)).slice(0, 45).map(foodRow).join('')
+        || '<div class="mut sm" style="padding:12px 0">No match.</div>';
     }
-    return hits.map(foodRow).join('');
+    const qq = (m.q || '').trim();
+    let local = qq ? FS.search(localIndex(), qq, { limit: 25, min: 0 }).map(h => h.f) : visibleFoods().slice(0, 60);
+    if (m.cat) local = local.filter(f => f.cat === m.cat);
+    if (!qq) return local.map(foodRow).join('') || '<div class="mut sm" style="padding:12px 0">No foods in this category yet.</div>';
+    const shown = (id) => FOOD[id] && !FOOD[id].hidden; // already in the library → it's listed under "Your foods"
+    const cat = m.cat ? [] : FS.search(catalogIndex(), qq, { limit: 40 }).map(h => h.f).filter(f => !shown(f.id));
+    const seen = new Set(cat.map(f => f.id));
+    const remote = m.remoteQ === qq ? (m.remote || []).filter(f => !shown(f.id) && !seen.has(f.id)) : [];
+    m.online = cat.concat(remote); // rows below index into this
+    let h = '';
+    if (local.length) h += `<div class="sec-h">Your foods</div>` + local.map(foodRow).join('');
+    if (cat.length) h += `<div class="sec-h">Restaurants &amp; common foods</div>` + cat.map((f, i) => onlineRow(f, i)).join('');
+    if (!m.cat) {
+      if (m.loading && m.remoteQ === qq) h += '<div class="mut sm" style="padding:14px 0;text-align:center">Searching Open Food Facts…</div>';
+      else if (m.remoteQ === qq) {
+        if (remote.length) h += `<div class="sec-h">Packaged foods · Open Food Facts</div>` + remote.map((f, i) => onlineRow(f, cat.length + i)).join('');
+        else if (m.err) h += `<div class="card notice sm" style="color:var(--warn);margin-top:8px">${esc(m.err)}</div>`;
+      } else h += `<div class="li" onclick="M.runOnlineSearch()"><div class="sp"><div class="sm">Search packaged foods for “${esc(qq)}”</div><div class="xs mut">Open Food Facts · free, no key</div></div><span class="chev">›</span></div>`;
+    }
+    if (!local.length && !cat.length && !remote.length && CATALOG.loading) h = '<div class="mut sm" style="padding:12px 0">Loading food catalog…</div>' + h;
+    else if (!local.length && !cat.length && !(m.remoteQ === qq)) h = `<div class="mut sm" style="padding:10px 0 4px">No match in your foods or the built-in catalog.</div>` + h;
+    if (cat.length || remote.length) h += `<div class="xs dim" style="padding:12px 2px 4px">Food data: chain nutrition pages, <a href="https://www.opennutrition.app" target="_blank" rel="noopener" onclick="if(window.Native){Native.open(this.href);return false}">OpenNutrition</a> (ODbL), USDA FoodData Central, Open Food Facts contributors.</div>`;
+    return h;
   }
+  function refreshPick() { if ($('#fl')) $('#fl').innerHTML = foodPickList(); else render(); }
 
-  function onlinePickList() {
-    const m = ui.modal;
-    if (m.loading) return '<div class="mut sm" style="padding:18px 0;text-align:center">Searching database…</div>';
-    if (m.err) return `<div class="card notice sm" style="color:var(--warn)">${esc(m.err)}</div>`;
-    const list = m.online || [];
-    const note = m.note ? `<div class="card notice xs" style="color:var(--warn);margin-bottom:8px">${esc(m.note)}</div>` : '';
-    if (!list.length) return `<div class="mut sm" style="padding:14px 0">Type a food name (e.g. "Fairlife milk", "avocado") and tap <b>Search</b>.</div>`;
-    return note + list.map(onlineRow).join('');
-  }
-  /** an online result; once picked or ticked it's cached locally, so selection is tracked by that local id */
+  const SRC_CLS = { USDA: 'usda', OpenNutrition: 'on', Menu: 'menu' };
+  /** a catalog or online result, shown per serving like your own foods; picking or ticking it saves it to the library */
   function onlineRow(f, idx) {
-    const m = ui.modal, multi = m && m.type === 'add' && !m.editId, lid = m && m.olid && m.olid[idx], on = multi && !!lid && selIdx(lid) >= 0;
-    return `<div class="li${on ? ' li-on' : ''}" data-oidx="${idx}" onclick="M.pickOnline(${idx})"><div class="sp"><div class="sm">${esc(f.name)}</div><div class="xs mut num">${f.kcal} kcal / 100g · P ${f.p} · C ${f.c} · F ${f.f}</div></div><span class="src-tag ${f.source === 'USDA' ? 'usda' : ''}">${esc(f.source)}</span>${multi ? selBtn(on, `M.selOnline(${idx})`) : ''}</div>`;
+    const m = ui.modal, multi = m && m.type === 'add' && !m.editId, lid = m && m.olid && m.olid[f.id], on = multi && !!lid && selIdx(lid) >= 0;
+    const n = C.foodNutrients(f, f.srvG);
+    const tag = f.source === 'Menu' ? (f.brand || 'Menu') : f.source;
+    return `<div class="li${on ? ' li-on' : ''}" data-oidx="${idx}" onclick="M.pickOnline(${idx})"><div class="sp"><div class="sm">${esc(f.brand ? f.name.replace(' (' + f.brand + ')', '') : f.name)}</div><div class="xs mut num">${esc(f.srvLabel)}${/^\d+ ?g$/.test(f.srvLabel || '') ? '' : ` (${f.srvG} g)`} · P ${r0(n.p)} · C ${r0(n.c)} · F ${r0(n.f)}</div></div><span class="src-tag ${SRC_CLS[f.source] || ''}">${esc(tag)}</span><b class="sm num">${r0(n.kcal)}</b>${multi ? selBtn(on, `M.selOnline(${idx})`) : ''}</div>`;
   }
 
   // ---------- render (the shell draws the page; this module supplies its views) ----------
@@ -1589,7 +1624,7 @@
         else {
           const why = hit && hit.err ? `Couldn't look up ${parsed.code}: ${hit.err}` : `No match for barcode ${parsed.code}. Try searching by product name or add a custom food.`;
           toast(hit && hit.err ? 'Lookup failed' : `Barcode ${parsed.code} not found`);
-          ui.modal = { type: 'add', meal, sub: 'foods', src: 'off', q: parsed.code, online: [], err: why, sel: sel || undefined };
+          ui.modal = { type: 'add', meal, sub: 'foods', src: 'off', q: parsed.code, remoteQ: parsed.code, remote: [], online: [], err: why, sel: sel || undefined };
           render();
         }
         return;
@@ -1608,26 +1643,22 @@
     },
 
     // --- Add / Edit Food Entry
-    openAdd(meal) { stopScanner(); ui.modal = { type: 'add', meal, sub: 'foods', src: 'local', q: '', cat: '', picked: null, qty: 1, unitMode: 'srv', online: [], loading: false, err: '' }; render(); },
+    openAdd(meal) { stopScanner(); loadCatalog(); ui.modal = { type: 'add', meal, sub: 'foods', src: 'local', q: '', cat: '', picked: null, qty: 1, unitMode: 'srv', online: [], loading: false, err: '' }; render(); },
     addSub(s) { ui.modal.sub = s; ui.modal.picked = null; ui.modal.review = false; render(); },
-    setAddSrc(src) { ui.modal.src = src; ui.modal.err = ''; ui.modal.online = []; render(); },
-    fq(v) { ui.modal.q = v; if ((ui.modal.src || 'local') === 'local' && $('#fl')) $('#fl').innerHTML = foodPickList(); },
+    setAddSrc(src) { ui.modal.src = src; ui.modal.err = ''; render(); }, // kept for old callers; search is unified now
+    fq(v) { ui.modal.q = v; clearTimeout(M._fqT); M._fqT = setTimeout(() => { if (ui.modal && ui.modal.type === 'add' && $('#fl')) $('#fl').innerHTML = foodPickList(); }, 90); }, // debounced: the catalog is ~25k foods
     fcat(c) { ui.modal.cat = ui.modal.cat === c ? '' : c; render(); },
+    /** Open Food Facts (keyless) for packaged foods; USDA live search only joins if you've added your own key. */
     async runOnlineSearch() {
       const m = ui.modal; if (!m) return;
       const q = (m.q || '').trim(); if (!q) { toast('Enter a search term'); return; }
-      m.loading = true; m.err = ''; m.note = ''; m.online = []; m.olid = {}; render();
-      try {
-        m.online = m.src === 'usda' ? await searchUSDA(q) : await searchOFF(q);
-        if (!m.online.length) m.err = 'No results found. Try a shorter or simpler search term.';
-      } catch (e) {
-        m.err = e.message || 'Online search failed (check connection)';
-        // Open Food Facts down or throttled: answer from USDA if there's a key, and say so
-        if (m.src === 'off' && (S.settings.usdaKey || '').trim()) {
-          try { const alt = await searchUSDA(q); if (alt.length) { m.online = alt; m.note = m.err + ' — showing USDA results instead.'; m.err = ''; } } catch (e2) { }
-        }
-      }
-      m.loading = false; render();
+      m.loading = true; m.err = ''; m.remote = []; m.remoteQ = q; m.cat = ''; refreshPick();
+      const key = (S.settings.usdaKey || '').trim();
+      const [off, usda] = await Promise.allSettled([searchOFF(q), key ? searchUSDA(q) : Promise.resolve([])]);
+      if (ui.modal !== m || m.remoteQ !== q) return; // closed or searched again meanwhile
+      m.remote = (off.status === 'fulfilled' ? off.value : []).concat(usda.status === 'fulfilled' ? usda.value : []);
+      if (!m.remote.length) m.err = off.status === 'rejected' ? (off.reason && off.reason.message) || 'Online search failed (check connection)' : 'No packaged-food matches on Open Food Facts.';
+      m.loading = false; refreshPick();
     },
     pickOnline(idx) {
       const f = ui.modal?.online?.[idx]; if (!f) return;
@@ -1649,8 +1680,8 @@
     selOnline(idx) {
       const f = ui.modal?.online?.[idx]; if (!f) return;
       const m = ui.modal; m.olid = m.olid || {};
-      if (!m.olid[idx]) m.olid[idx] = cacheOnlineFood(f).id;
-      M.selToggle(m.olid[idx]);
+      if (!m.olid[f.id]) m.olid[f.id] = cacheOnlineFood(f).id;
+      M.selToggle(m.olid[f.id]);
     },
     selClear() { ui.modal.sel = []; ui.modal.review = false; render(); },
     selReview() { if (!selOf().length) return; ui.modal.review = true; render(); const sh = document.querySelector('.sheet'); if (sh) sh.scrollTop = 0; },
