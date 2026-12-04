@@ -4,7 +4,7 @@
 (function () {
   'use strict';
   const Shell = window.Shell, GAINS = window.GAINS, MACROS = window.MACROS, MC = window.MCore;
-  const BUILD = 'v1.12 · 2026-12-03';
+  const BUILD = 'v1.13 · 2026-12-03';
   const TUTORIAL_V = 1; // bump to re-show the tutorial to everyone after a major feature
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -33,8 +33,39 @@
     if (subs && !mod.busy() && !inSession) h += `<div class="seg">${subs.map(([k, l]) => `<button class="${mod.tab === k ? 'on' : ''}" onclick="Shell.sub('${k}')">${l}</button>`).join('')}</div>`;
     return h;
   };
+  // ---------- legal acceptance (Terms, Privacy, Health & Liability Waiver) ----------
+  // Shown before anything else, including the tour and the paywall. Three unchecked boxes; Continue unlocks
+  // once all are ticked. The record (version + time) lives in Shell.meta.legal and survives Erase / Restore.
+  const CFG = window.OC_CONFIG || {}, LEGAL_V = +CFG.legalVersion || 1;
+  const LEGAL = { terms: CFG.termsUrl || 'https://noahfrain.github.io/openCOACH/terms.html', privacy: CFG.privacyUrl || 'https://noahfrain.github.io/openCOACH/privacy.html', waiver: CFG.waiverUrl || 'https://noahfrain.github.io/openCOACH/waiver.html' };
+  const legalOk = () => (+((Shell.meta.legal || {}).v) || 0) >= LEGAL_V;
+  const extLink = (u, l) => `<a href="${u}" target="_blank" rel="noopener" onclick="if(window.Native){Native.open(this.href);return false}">${l}</a>`;
+  function legalHTML() {
+    const c = ui.legal || (ui.legal = { t: false, p: false, w: false }), all = c.t && c.p && c.w, upd = !!Shell.meta.legal;
+    const box = (k, label, url, doc) => `<div class="card" style="padding:13px 15px">
+      <label class="row" style="gap:12px;align-items:flex-start;cursor:pointer"><input type="checkbox" ${c[k] ? 'checked' : ''} onchange="Shell.legalTick('${k}',this.checked)" style="margin-top:2px;flex:none"><span class="sm" style="color:var(--tx)">${label}</span></label>
+      <div class="xs" style="margin:6px 0 0 32px">${extLink(url, 'Read the ' + doc + ' ›')}</div></div>`;
+    return `<h1 style="margin-top:18px">${upd ? 'Updated terms' : 'Before you start'}</h1>
+      <p class="sm mut" style="margin:4px 2px 14px">${upd ? 'Our terms have changed. Review and accept them to keep using openCOACH.' : 'openCOACH gives you estimates for training and nutrition. Please read and accept the following to continue.'}</p>
+      ${box('t', 'I am at least 13, and if I’m under 18 a parent or guardian agrees too. I have read and agree to the <b>Terms of Service</b>, including the <b>limitation of liability</b> and <b>binding individual arbitration with a class-action waiver</b>.', LEGAL.terms, 'Terms of Service')}
+      ${box('p', 'I have read and agree to the <b>Privacy Policy</b>.', LEGAL.privacy, 'Privacy Policy')}
+      ${box('w', 'I have read and agree to the <b>Health &amp; Liability Waiver</b>. I understand openCOACH is <b>not medical advice</b>, its numbers are <b>not guaranteed to be accurate</b>, and I exercise and change my diet <b>at my own risk</b>.', LEGAL.waiver, 'Health & Liability Waiver')}
+      <button class="pri" style="width:100%;margin-top:6px" ${all ? '' : 'disabled'} onclick="Shell.legalAccept()">${all ? 'Agree and continue' : 'Check all three boxes to continue'}</button>
+      <div class="xs dim" style="text-align:center;margin-top:12px">Talk to a doctor before starting a new training or diet program.</div>`;
+  }
+  Shell.legalTick = (k, on) => { (ui.legal || (ui.legal = {}))[k] = !!on; render(); };
+  Shell.legalAccept = () => {
+    const c = ui.legal || {}; if (!(c.t && c.p && c.w)) return;
+    Shell.meta.legal = { v: LEGAL_V, at: new Date().toISOString() }; ui.legal = null; Shell.save(); render(); window.scrollTo(0, 0);
+  };
+
   function render() {
     const y = window.scrollY;
+    if (!legalOk()) {
+      document.body.classList.add('paywall'); GAINS.closeModal(); MACROS.closeModal();
+      $('#app').innerHTML = legalHTML(); $('#tabs').innerHTML = '';
+      return;
+    }
     // hard paywall (store apps with subscriptions configured): after the intro tour, nothing but the paywall
     const pw = window.Pro && Pro.locked() && !(ui.modal && ui.modal.type === 'tour');
     document.body.classList.toggle('paywall', !!pw);
@@ -126,7 +157,7 @@
       <div class="li" onclick="Shell.more('templates')"><div class="sp"><b class="sm">Templates</b><div class="xs mut num">${GAINS.templateCount()} programs &amp; workouts · build, edit, start</div></div><span class="chev">›</span></div></div>`;
     h += '<h2>Workout history</h2>' + GAINS.historyHTML();
     h += `<div style="height:10px"></div><button class="bad ghost" style="width:100%" onclick="Shell.reset()">Erase all data</button>
-      <div class="xs dim" style="text-align:center;margin:16px 0 2px"><a href="https://noahfrain.github.io/openCOACH/privacy.html" target="_blank" rel="noopener" onclick="if(window.Native){Native.open(this.href);return false}">Privacy</a> · <a href="https://noahfrain.github.io/openCOACH/support.html" target="_blank" rel="noopener" onclick="if(window.Native){Native.open(this.href);return false}">Support</a></div><div class="xs dim num" style="text-align:center;margin:0 0 6px">openCOACH · build ${BUILD}${window.Native ? '' : ` · <a href="#" onclick="Shell.checkUpdate();return false">Check for update</a>`}</div>`;
+      <div class="xs dim" style="text-align:center;margin:16px 0 2px">${extLink(LEGAL.terms, 'Terms')} · ${extLink(LEGAL.privacy, 'Privacy')} · ${extLink(LEGAL.waiver, 'Health waiver')} · ${extLink('https://noahfrain.github.io/openCOACH/support.html', 'Support')}</div>${Shell.meta.legal && Shell.meta.legal.at ? `<div class="xs dim num" style="text-align:center;margin:0 0 2px">Accepted ${esc(new Date(Shell.meta.legal.at).toLocaleDateString())}</div>` : ''}<div class="xs dim num" style="text-align:center;margin:0 0 6px">openCOACH · build ${BUILD}${window.Native ? '' : ` · <a href="#" onclick="Shell.checkUpdate();return false">Check for update</a>`}</div>`;
     return h;
   }
 
@@ -158,7 +189,7 @@
         if (j && (j.app === 'openCOACH' || (j.gains && j.macros))) {
           if (!confirm('Restore this openCOACH backup?\n\nEverything on this device will be replaced.')) return;
           GAINS.replace(j.gains); MACROS.replace(j.macros); moveLegacyBW();
-          Shell.meta = Object.assign({}, j.shell || {}); msg = 'Backup restored';
+          Shell.meta = Object.assign({}, j.shell || {}, { legal: Shell.meta.legal || (j.shell || {}).legal }); msg = 'Backup restored';
         } else if (j && j.v && Array.isArray(j.exercises) && Array.isArray(j.sessions)) {
           const n = j.sessions.length;
           if (!confirm(`Import ${n} workout${n === 1 ? '' : 's'} from openGAINS?\n\nTraining data on this device is replaced. Nutrition is untouched; bodyweight is merged.`)) return;
@@ -178,7 +209,7 @@
   };
   Shell.reset = () => {
     if (!(confirm('Erase ALL openCOACH data on this device? Back up first if unsure.') && confirm('Really erase everything?'))) return;
-    GAINS.reset(); MACROS.reset(); Shell.meta = {}; Shell.save(); Shell.startTour();
+    GAINS.reset(); MACROS.reset(); Shell.meta = { legal: Shell.meta.legal }; Shell.save(); Shell.startTour();
   };
   Shell.hideTip = () => { ui.tipHidden = true; render(); };
 

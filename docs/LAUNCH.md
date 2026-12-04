@@ -19,6 +19,7 @@ repo root (index.html, *.js)  ──npm run build──▶  www/  ──cap sync
 | iOS → TestFlight pipeline | ✅ `ios.yml`, needs the 4 Apple secrets below |
 | Android → Play pipeline | ✅ `android.yml`, needs the keystore secrets below |
 | Privacy policy / support pages | ✅ `privacy.html`, `support.html` (served by Pages) |
+| Terms of Service + Health & Liability Waiver | ✅ `terms.html`, `waiver.html`; first launch requires three unchecked boxes ticked (stored in `shell.legal`, bump `legalVersion` in `config.js` to re-prompt). ⚠️ Have a lawyer review before launch, and swap in the LLC name if you form one |
 | Subscriptions (StoreKit / Play Billing) | ✅ paywall + RevenueCat wired; store products and keys still to create ([SUBSCRIPTIONS.md](SUBSCRIPTIONS.md)) |
 
 ## Phase 1: accounts (start today; these have waiting periods)
