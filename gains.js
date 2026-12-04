@@ -54,8 +54,8 @@
     delete m.tutorialSeen;
     (m.exercises || []).forEach(e => { if (!e.type) e.type = C.inferType(e.name); if (!e.load) e.load = C.inferLoad(e.name, e.type); });
     // library additions from later builds, merged once so deleting one later sticks
-    const have = new Set(m.exercises.map(e => e.name)), seeds = C.seedExercises();
-    for (let v = (j.seedV || 1) + 1; v <= C.SEED_V; v++) (C.SEED_ADDED[v] || []).forEach(n => { const e = seeds.find(x => x.name === n); if (e && !have.has(n)) m.exercises.push(e); });
+    const have = new Set(m.exercises.map(e => e.name)), haveId = new Set(m.exercises.map(e => e.id)), seeds = C.seedExercises();
+    for (let v = (j.seedV || 1) + 1; v <= C.SEED_V; v++) (C.SEED_ADDED[v] || []).forEach(n => { const e = seeds.find(x => x.name === n); if (e && !have.has(n) && !haveId.has(e.id)) m.exercises.push(e); });
     m.seedV = C.SEED_V;
     if (!Array.isArray(m.programs)) m.programs = [];
     if (!Array.isArray(m.wtemplates)) m.wtemplates = [];
@@ -67,7 +67,7 @@
   }
   let S = load(Shell.part('gains'));
   function save() { Shell.save(); }
-  const ui = { tab: 'train', wiz: null, draft: null, wdraft: null, tk: 'prog', modal: null, scope: 'meso', pf: 'all', pw: null, exSel: '', openSess: null, histAll: false, tipHidden: false };
+  const ui = { tab: 'train', wiz: null, draft: null, wdraft: null, tk: 'prog', modal: null, scope: 'meso', pf: null, pw: null, exSel: '', openSess: null, histAll: false, tipHidden: false };
   let EX = {}; function reindex() { EX = Object.fromEntries(S.exercises.map(e => [e.id, e])); } reindex();
   const activeMeso = () => S.mesos.find(m => m.id === S.activeMesoId && !m.ended) || null;
   const prioOf = (m, muscle) => (m && m.prio && m.prio[muscle]) || 'N';
@@ -285,7 +285,12 @@
       g += `<line x1="${L}" x2="${W - R}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" style="stroke:var(--line)" stroke-width="1" ${i ? 'stroke-dasharray="3 3"' : ''}/><text x="${L - 6}" y="${(y + 3).toFixed(1)}" text-anchor="end">${(o.yFmt || (v => Math.round(v)))(v)}</text>`;
     }
     const xs = [...new Set(pts.map(p => p.x))].sort((a, b) => a - b); const step = Math.ceil(xs.length / 6);
-    xs.forEach((x, i) => { if (i % step === 0 || i === xs.length - 1) g += `<text x="${X(x).toFixed(1)}" y="${H - 6}" text-anchor="middle">${o.xLab ? o.xLab(x) : x}</text>`; });
+    // edge labels anchor inward so the first/last date never clips past the plot edge
+    xs.forEach((x, i) => {
+      if (!(i % step === 0 || i === xs.length - 1)) return;
+      const px = X(x), anc = px > W - R - 24 ? 'end' : px < L + 8 && xs.length > 1 ? 'start' : 'middle';
+      g += `<text x="${(anc === 'end' ? Math.min(px + 4, W - 1) : px).toFixed(1)}" y="${H - 6}" text-anchor="${anc}">${o.xLab ? o.xLab(x) : x}</text>`;
+    });
     series.forEach((s, si) => {
       const d = s.pts.map((p, i) => (i ? 'L' : 'M') + X(p.x).toFixed(1) + ' ' + Y(p.y).toFixed(1)).join(' ');
       if (series.length === 1 && s.pts.length > 1) {
@@ -604,11 +609,13 @@
     const scope = m ? ui.scope : 'all';
     const sess = scope === 'meso' ? S.sessions.filter(s => s.mesoId === m.id) : S.sessions;
     if (m) h += `<div class="seg"><button class="${scope === 'meso' ? 'on' : ''}" onclick="gui_set('scope','meso')">This meso</button><button class="${scope === 'all' ? 'on' : ''}" onclick="gui_set('scope','all')">All time</button></div>`;
-    h += `<div class="seg">${[['all', 'All'], ['P', 'Priority'], ['N', 'Normal'], ['M', 'Maintain']].map(([k, l]) => `<button class="${ui.pf === k ? 'on' : ''}" onclick="gui_set('pf','${k}')">${l}</button>`).join('')}</div>`;
+    const have = [...C.MUSCLES, 'Other'].filter(mu => S.exercises.some(e => e.muscle === mu && sess.some(s => s.items.some(i => i.exId === e.id))));
+    // tier filter: Priority → Normal → Maintain → All. Until the user picks one, default to the first tier with logged lifts.
+    const pf = !m ? 'all' : (ui.pf || ['P', 'N', 'M'].find(k => have.some(mu => prioOf(m, mu) === k)) || 'all');
+    if (m) h += `<div class="seg">${[['P', 'Priority'], ['N', 'Normal'], ['M', 'Maintain'], ['all', 'All']].map(([k, l]) => `<button class="${pf === k ? 'on' : ''}" onclick="gui_set('pf','${k}')">${l}</button>`).join('')}</div>`;
     if (!sess.length) return h + '<div class="card mut sm">Log a workout to see progress, or restore a JSON backup in Data.</div>';
     const t0 = scope === 'meso' ? Math.min(m.start, ...sess.map(s => s.start)) : Math.min(...sess.map(s => s.start));
-    const have = [...C.MUSCLES, 'Other'].filter(mu => S.exercises.some(e => e.muscle === mu && sess.some(s => s.items.some(i => i.exId === e.id))));
-    const muscles = have.filter(mu => ui.pf === 'all' || (m && prioOf(m, mu) === ui.pf));
+    const muscles = have.filter(mu => pf === 'all' || prioOf(m, mu) === pf);
     // chart: strength index
     const series = muscles.map((mu, i) => ({ name: mu, color: PALETTE[i % PALETTE.length], pts: C.muscleIndex(sess, S.exercises, mu, t0, bwAt) })).filter(s => s.pts.length);
     h += `<h2>Strength index <span class="xs dim" style="text-transform:none;letter-spacing:0">(est. 1RM · start = 100)</span></h2><div class="card">${lineChart(series, { yFmt: v => Math.round(v), xLab: x => scope === 'meso' ? 'W' + (x + 1) : dstr(t0 + x * C.WEEK) })}</div>`;
@@ -619,10 +626,10 @@
       const done = C.hardSetsByMuscle(S.sessions, EX, inWk), doneComp = C.hardSetsByMuscle(S.sessions, EX, inWk, notIso);
       const tgt = {}, tgtComp = {}; m.days.forEach(d => d.items.forEach(it => { const ex = EX[it.exId], mu = ex && ex.muscle; if (!mu) return; const n = C.plannedSets(it.sets, prioOf(m, mu), wk, m); tgt[mu] = (tgt[mu] || 0) + n; if (notIso(ex)) tgtComp[mu] = (tgtComp[mu] || 0) + n; }));
       const cred = (mu) => Math.round(C.indirectSets(mu, done, doneComp) * 2) / 2, credPlan = (mu) => Math.round(C.indirectSets(mu, tgt, tgtComp) * 2) / 2;
-      const ms = Object.keys(tgt).filter(mu => ui.pf === 'all' || prioOf(m, mu) === ui.pf).sort((a, b) => C.MUSCLES.indexOf(a) - C.MUSCLES.indexOf(b));
+      const ms = Object.keys(tgt).filter(mu => pf === 'all' || prioOf(m, mu) === pf).sort((a, b) => C.MUSCLES.indexOf(a) - C.MUSCLES.indexOf(b));
       h += `<h2>Sets this week</h2><div class="card"><div class="row" style="margin-bottom:10px"><button class="ico" onclick="gui_pw(-1)">‹</button><b class="sp num" style="text-align:center">Week ${wk}${C.isDeload(m, wk) ? ' · Deload' : ''}</b><button class="ico" onclick="gui_pw(1)">›</button></div>`;
       // muscles with no direct work but planned compound credit get a row too
-      const credOnly = Object.keys(C.OVERLAP).filter(mu => !tgt[mu] && credPlan(mu) >= 1 && (ui.pf === 'all' || prioOf(m, mu) === ui.pf));
+      const credOnly = Object.keys(C.OVERLAP).filter(mu => !tgt[mu] && credPlan(mu) >= 1 && (pf === 'all' || prioOf(m, mu) === pf));
       const all = ms.concat(credOnly).sort((a, b) => C.MUSCLES.indexOf(a) - C.MUSCLES.indexOf(b));
       all.forEach(mu => {
         const d = done[mu] || 0, t = tgt[mu] || 0, c = cred(mu);

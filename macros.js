@@ -32,7 +32,7 @@
   function fresh() {
     return {
       v: SV,
-      settings: { unit: 'lb', waterUnit: 'oz', showRemaining: true, waterGoalOz: 96, usdaKey: '', cycle: false, cycleShift: 250, meals: C.MEALS.slice(), split: { mode: 'even', pct: {}, mp: {}, mg: {} } },
+      settings: { unit: 'lb', waterUnit: 'oz', showRemaining: true, waterGoalOz: 96, cycle: false, cycleShift: 250, meals: C.MEALS.slice(), split: { mode: 'even', pct: {}, mp: {}, mg: {} } },
       profile: { sex: 'male', age: 30, heightIn: 70, startWeightLb: 180, bfPct: '', activity: 'moderate' },
       goal: null,
       plan: null,
@@ -56,6 +56,7 @@
     const base = fresh();
     const m = Object.assign(base, j);
     m.settings = Object.assign(fresh().settings, j.settings || {});
+    delete m.settings.usdaKey; // optional USDA key removed: basic foods are bundled, branded items come from Open Food Facts
     m.profile = Object.assign(fresh().profile, j.profile || {});
     m.dayMeta = j.dayMeta || {};
     m.dayType = j.dayType || {};
@@ -262,16 +263,6 @@
     return C.parseOFFProduct(data.product);
   }
 
-  async function searchUSDA(query) {
-    const key = (S.settings.usdaKey || '').trim();
-    if (!key) throw new Error('Add your free USDA API key in More → Food databases first');
-    const url = `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${encodeURIComponent(key)}&query=${encodeURIComponent(query)}&pageSize=20`;
-    let data;
-    try { data = await fetchJSON(url, 'USDA', 15000); }
-    catch (e) { if (e.code === 403 || e.code === 401) throw new Error('USDA rejected the API key. Re-paste it in More → Food databases'); throw e; }
-    return (data.foods || []).map(C.parseUSDAFood).filter(Boolean);
-  }
-
   async function lookupBarcodeAny(code) {
     // Normalize: UPC-A (12), EAN-13, GTIN-14 and UPC-E all match the same cached product
     const cands = C.barcodeCandidates(code);
@@ -283,13 +274,6 @@
         const off = await lookupBarcodeOFF(c);
         if (off) { if (!off.barcode) off.barcode = c; return { food: cacheOnlineFood(off), from: 'Open Food Facts' }; }
       } catch (e) { netErr = e; break; } // network failure — don't retry other forms
-    }
-    if ((S.settings.usdaKey || '').trim()) {
-      try {
-        const list = await searchUSDA(String(code).replace(/\D/g, ''));
-        const exact = list.find(x => x.barcode && cands.some(c => C.sameBarcode(x.barcode, c))); // exact GTIN match only
-        if (exact) return { food: cacheOnlineFood(exact), from: 'USDA' };
-      } catch (e) { }
     }
     return netErr ? { err: netErr.message } : null;
   }
@@ -991,8 +975,7 @@
       <div class="xs mut" style="margin-bottom:10px">Search runs on this device: your foods, chain-restaurant menus copied from each chain's nutrition page, <a href="https://www.opennutrition.app" target="_blank" rel="noopener" onclick="if(window.Native){Native.open(this.href);return false}">OpenNutrition</a> (ODbL; thousands of common and restaurant foods) and USDA FoodData Central's basic foods (public domain). It works offline.${CATALOG.loaded ? ` Loaded: ${Object.values(CATALOG.lists).reduce((a, l) => a + l.length, 0) + CATALOG.chains.length} foods.` : ''}</div>
       <div class="row" style="margin-bottom:8px"><b class="sm sp">Open Food Facts</b><span class="chip ok-chip">No key needed</span></div>
       <div class="xs mut" style="margin-bottom:10px">Packaged foods and barcodes, © Open Food Facts contributors (ODbL). Press Search (Enter) to include it; its search is limited to about 10 a minute, barcode lookups aren't.</div>
-      <label class="xs mut">USDA API key (optional, rarely needed: adds USDA's branded-product search; basic foods are already built in — stored only on this device)<input type="password" placeholder="Paste your free data.gov / FDC API key" value="${esc(S.settings.usdaKey || '')}" onchange="M.setting('usdaKey',this.value.trim())"></label>
-      <div class="xs mut" style="margin-top:8px">Get a free key at <a href="https://fdc.nal.usda.gov/api-key-signup" target="_blank" rel="noopener" onclick="if(window.Native){Native.open(this.href);return false}">fdc.nal.usda.gov/api-key-signup</a>. Any online food you log or scan is cached locally for offline use.</div>
+      <div class="xs mut">Any online food you log or scan is cached locally for offline use.</div>
     </div>`;
   }
   function libraryHTML(full) {
@@ -1687,15 +1670,14 @@
     setAddSrc(src) { ui.modal.src = src; ui.modal.err = ''; render(); }, // kept for old callers; search is unified now
     fq(v) { ui.modal.q = v; clearTimeout(M._fqT); M._fqT = setTimeout(() => { if (ui.modal && ui.modal.type === 'add' && $('#fl')) $('#fl').innerHTML = foodPickList(); }, 90); }, // debounced: the catalog is ~25k foods
     fcat(c) { ui.modal.cat = ui.modal.cat === c ? '' : c; render(); },
-    /** Open Food Facts (keyless) for packaged foods; USDA live search only joins if you've added your own key. */
+    /** Open Food Facts (keyless) for packaged foods; everything else is in the bundled catalog. */
     async runOnlineSearch() {
       const m = ui.modal; if (!m) return;
       const q = (m.q || '').trim(); if (!q) { toast('Enter a search term'); return; }
       m.loading = true; m.err = ''; m.remote = []; m.remoteQ = q; m.cat = ''; refreshPick();
-      const key = (S.settings.usdaKey || '').trim();
-      const [off, usda] = await Promise.allSettled([searchOFF(q), key ? searchUSDA(q) : Promise.resolve([])]);
+      const [off] = await Promise.allSettled([searchOFF(q)]);
       if (ui.modal !== m || m.remoteQ !== q) return; // closed or searched again meanwhile
-      m.remote = (off.status === 'fulfilled' ? off.value : []).concat(usda.status === 'fulfilled' ? usda.value : []);
+      m.remote = off.status === 'fulfilled' ? off.value : [];
       if (!m.remote.length) m.err = off.status === 'rejected' ? (off.reason && off.reason.message) || 'Online search failed (check connection)' : 'No packaged-food matches on Open Food Facts.';
       m.loading = false; refreshPick();
     },
@@ -1938,7 +1920,7 @@
     closeModal() { stopScanner(); ui.modal = null; render(); },
 
     // --- Data / Settings
-    setting(k, v) { S.settings[k] = v; save(); if (k === 'usdaKey') toast(v ? 'USDA API key saved locally' : 'USDA API key cleared'); render(); },
+    setting(k, v) { S.settings[k] = v; save(); render(); },
     setWaterGoal(v) { const n = +v || 0; S.settings.waterGoalOz = S.settings.waterUnit === 'ml' ? r0(n / 29.5735) : r0(n); save(); render(); },
     expDiaryCSV() { shareOrDownload('openmacros-diary-' + C.dateKey() + '.csv', C.diaryToCSV(S.logs, FOOD), 'text/csv'); render(); },
     expBioCSV() { shareOrDownload('openmacros-body-' + C.dateKey() + '.csv', C.biometricsToCSV(S.weights, S.settings.unit), 'text/csv'); render(); },
@@ -1975,8 +1957,8 @@
     get tab() { return ui.tab; },
     set tab(t) { ui.tab = VIEWS[t] ? t : 'log'; },
     state: () => S,
-    exportState() { const out = clone(S); out.settings.usdaKey = ''; return out; }, // API key never leaves the device
-    replace(j) { const key = S.settings.usdaKey; S = load(j); if (!S.settings.usdaKey) S.settings.usdaKey = key; reindex(); ui.date = ui.pdate = C.dateKey(); return S; },
+    exportState() { return clone(S); },
+    replace(j) { S = load(j); reindex(); ui.date = ui.pdate = C.dateKey(); return S; },
     reset() { S = fresh(); reindex(); ui.date = ui.pdate = C.dateKey(); },
     unit: () => S.settings.unit === 'kg' ? 'kg' : 'lb',
     plan: () => S.plan,
