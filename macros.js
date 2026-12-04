@@ -784,8 +784,10 @@
       <div class="row"><div class="sp"><div class="xs mut" style="text-transform:uppercase;letter-spacing:.08em">Day target${plan.dayKind ? ` · ${plan.dayKind === 'train' ? 'Training' : 'Rest'} day` : ''}</div><b class="num" style="font-size:20px">${plan.kcal} kcal</b> <span class="xs mut num">P ${plan.p} · C ${plan.c} · F ${plan.f}</span></div></div>
       <div class="xs mut num" style="margin-top:6px">${nDone ? 'Eaten + planned' : 'Planned'}: <b style="color:var(--tx)">${r0(sum.kcal)} kcal</b>${offBy(sum.kcal, plan.kcal)} · P ${r0(sum.p)}${offBy(sum.p, plan.p)} · C ${r0(sum.c)}${offBy(sum.c, plan.c)} · F ${r0(sum.f)}${offBy(sum.f, plan.f)}</div>
       ${nDone === ml.length ? `<div class="xs mut" style="margin-top:12px">All ${ml.length} meals complete. Undo one below or reopen it on the Food log to re-split the day.</div>`
-        : `<div class="xs mut" style="margin:12px 0 6px">Split across meals</div>
+        : ui.splitOpen ? `<div class="row" style="margin:12px 0 6px"><span class="xs mut sp">Split across meals</span><button class="sm pri" onclick="M.pSplitEdit(false)">Done</button></div>
       ${splitMatrixHTML(plan, ml, mt, at)}
+      <div class="g2" style="margin-top:12px"><button onclick="M.pFillAll()">Fill all meals</button><button class="ghost" onclick="M.pClearAll()">Clear plan</button></div>`
+        : `<div class="row" style="margin-top:12px;gap:8px"><div class="xs mut sp">Split: <b style="color:var(--tx2)">${{ grams: 'By grams', macro: 'By macro %', custom: 'By calories', even: 'Even' }[sp.mode] || 'Even'}</b>${nDone ? ` · ${nDone} of ${ml.length} meals complete` : ''}</div><button class="sm" onclick="M.pSplitEdit(true)">Edit split</button></div>
       <div class="g2" style="margin-top:12px"><button onclick="M.pFillAll()">Fill all meals</button><button class="ghost" onclick="M.pClearAll()">Clear plan</button></div>`}
     </div>`;
     ml.forEach((meal, i) => {
@@ -1371,7 +1373,7 @@
   function render() { Shell.render(); }
   const VIEWS = { log: () => viewLog(), meals: () => viewPlanner(), plan: () => viewPlan(), body: () => viewBody() };
   // log/plan sit under the Food tab, body under the Body tab
-  function setTab(t) { ui.tab = VIEWS[t] ? t : 'log'; Shell.focus(ui.tab === 'body' ? 'body' : 'food'); }
+  function setTab(t) { ui.splitOpen = false; ui.tab = VIEWS[t] ? t : 'log'; Shell.focus(ui.tab === 'body' ? 'body' : 'food'); }
 
   window.mui_toggleMicros = () => { ui.microsOpen = !ui.microsOpen; render(); };
   window.mui_foodQ = (v) => { ui.foodQ = v; const el = $('#lib_list'); if (el) el.innerHTML = libListHTML(!el.style.maxHeight); else render(); }; // keep keyboard up
@@ -1523,6 +1525,8 @@
 
     // --- Meal planner
     pShift(d) { ui.pdate = C.addDays(ui.pdate, d); render(); },
+    /** the split matrix only shows while you're editing it */
+    pSplitEdit(on) { ui.splitOpen = !!on; render(); },
     /** 'cal' | 'macro' | 'grams'. Switching starts from the current targets so nothing jumps. */
     pSplit(mode) {
       const sp = S.settings.split, ml = meals();
@@ -1966,7 +1970,7 @@
   window.MACROS = {
     view(force) { reindex(); if (force) return VIEWS[force](); if (!VIEWS[ui.tab] || ui.tab === 'body') ui.tab = 'log'; return VIEWS[ui.tab](); },
     modal() { reindex(); return ui.modal ? modalHTML() : ''; },
-    closeModal() { stopScanner(); ui.modal = null; },
+    closeModal() { stopScanner(); ui.modal = null; ui.splitOpen = false; }, // leaving the tab also closes the split editor
     busy() { return !!ui.wiz; },
     get tab() { return ui.tab; },
     set tab(t) { ui.tab = VIEWS[t] ? t : 'log'; },
