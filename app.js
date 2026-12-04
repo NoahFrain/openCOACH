@@ -4,7 +4,7 @@
 (function () {
   'use strict';
   const Shell = window.Shell, GAINS = window.GAINS, MACROS = window.MACROS, MC = window.MCore;
-  const BUILD = 'v1.13 · 2026-12-03';
+  const BUILD = 'v1.14 · 2026-12-04';
   const TUTORIAL_V = 1; // bump to re-show the tutorial to everyone after a major feature
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -88,6 +88,7 @@
     $('#tabs').innerHTML = TABS.map(([k, i, l]) => `<button class="${ui.tab === k ? 'on' : ''}" onclick="Shell.go('${k}')"><span class="ti">${i}</span>${l}</button>`).join('');
     window.scrollTo(0, y);
     appEl.style.minHeight = '';
+    kbSync(); // the re-render may have removed the focused field without a focusout
   }
   Shell.render = render;
   /** Switch tab from a user tap: closes any open sheet (and the camera) first. */
@@ -132,6 +133,7 @@
     foods: ['Food library', () => MACROS.libraryHTML(true)],
     meals: ['Meals', () => MACROS.mealSettingsHTML()],
     templates: ['Templates', () => GAINS.templatesHTML()],
+    history: ['Workout history', () => GAINS.historyHTML()],
   };
   function viewMorePage(k) {
     const [title, body] = MORE_PAGES[k];
@@ -150,14 +152,13 @@
     h += `<h2>General</h2><div class="card"><div class="xs mut" style="margin-bottom:4px">Appearance</div><div class="seg theme-seg" style="margin-bottom:12px">${[['dark', 'Dark'], ['light', 'Light'], ['auto', 'Match phone']].map(([k, l]) => `<button class="${th === k ? 'on' : ''}" onclick="Shell.setTheme('${k}')">${l}</button>`).join('')}</div>${MACROS.unitsHTML()}<div class="xs dim" style="margin-top:8px">Weights are stored in lb; kg is converted for display.</div><button style="width:100%;margin-top:12px" onclick="Shell.startTour()">Replay tutorial</button></div>`;
     h += '<h2>Nutrition</h2>' + MACROS.nutritionSettingsHTML();
     h += '<h2>Training</h2>' + GAINS.settingsHTML();
-    h += '<h2>Food databases</h2>' + MACROS.foodDbHTML();
     h += `<h2>Libraries</h2><div class="card" style="padding:2px 15px">
       <div class="li" onclick="Shell.more('exercises')"><div class="sp"><b class="sm">Exercise library</b><div class="xs mut num">${g.exercises.length} movements · add, edit, rep ranges, rest</div></div><span class="chev">›</span></div>
       <div class="li" onclick="Shell.more('foods')"><div class="sp"><b class="sm">Food library</b><div class="xs mut num">${MACROS.foodCount()} foods · add, edit, favorites</div></div><span class="chev">›</span></div>
-      <div class="li" onclick="Shell.more('templates')"><div class="sp"><b class="sm">Templates</b><div class="xs mut num">${GAINS.templateCount()} programs &amp; workouts · build, edit, start</div></div><span class="chev">›</span></div></div>`;
-    h += '<h2>Workout history</h2>' + GAINS.historyHTML();
+      <div class="li" onclick="Shell.more('templates')"><div class="sp"><b class="sm">Templates</b><div class="xs mut num">${GAINS.templateCount()} programs &amp; workouts · build, edit, start</div></div><span class="chev">›</span></div>
+      <div class="li" onclick="Shell.more('history')"><div class="sp"><b class="sm">Workout history</b><div class="xs mut num">${g.sessions.length} workout${g.sessions.length === 1 ? '' : 's'} logged · sets, feedback, delete</div></div><span class="chev">›</span></div></div>`;
     h += `<div style="height:10px"></div><button class="bad ghost" style="width:100%" onclick="Shell.reset()">Erase all data</button>
-      <div class="xs dim" style="text-align:center;margin:16px 0 2px">${extLink(LEGAL.terms, 'Terms')} · ${extLink(LEGAL.privacy, 'Privacy')} · ${extLink(LEGAL.waiver, 'Health waiver')} · ${extLink('https://noahfrain.github.io/openCOACH/support.html', 'Support')}</div>${Shell.meta.legal && Shell.meta.legal.at ? `<div class="xs dim num" style="text-align:center;margin:0 0 2px">Accepted ${esc(new Date(Shell.meta.legal.at).toLocaleDateString())}</div>` : ''}<div class="xs dim num" style="text-align:center;margin:0 0 6px">openCOACH · build ${BUILD}${window.Native ? '' : ` · <a href="#" onclick="Shell.checkUpdate();return false">Check for update</a>`}</div>`;
+      <div class="xs dim" style="text-align:center;margin:16px 0 2px">${extLink(LEGAL.terms, 'Terms')} · ${extLink(LEGAL.privacy, 'Privacy')} · ${extLink(LEGAL.waiver, 'Health waiver')} · ${extLink('https://noahfrain.github.io/openCOACH/support.html', 'Support')}</div><div class="xs dim" style="text-align:center;margin:0 0 2px">Food data: ${extLink('https://www.opennutrition.app', 'OpenNutrition')} (ODbL), USDA FoodData Central, Open Food Facts contributors (ODbL)</div>${Shell.meta.legal && Shell.meta.legal.at ? `<div class="xs dim num" style="text-align:center;margin:0 0 2px">Accepted ${esc(new Date(Shell.meta.legal.at).toLocaleDateString())}</div>` : ''}<div class="xs dim num" style="text-align:center;margin:0 0 6px">openCOACH · build ${BUILD}${window.Native ? '' : ` · <a href="#" onclick="Shell.checkUpdate();return false">Check for update</a>`}</div>`;
     return h;
   }
 
@@ -330,18 +331,25 @@
 
   // Keyboard up → hide the tab bar and rest timer. On iOS, position:fixed bars follow the layout viewport
   // and get stranded mid-screen while the keyboard is open (or right after it closes).
-  const typing = (el) => el && (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || (el.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|file|range)$/.test(el.type)));
-  let kbT = null;
+  function typing(el) { return !!el && (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || (el.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|file|range)$/.test(el.type))); }
+  var kbT = null; // var/function: render() can run kbSync before boot reaches this line
   document.addEventListener('focusin', (e) => { if (typing(e.target)) { clearTimeout(kbT); document.body.classList.add('kb'); } });
-  document.addEventListener('focusout', () => {
+  // Show the bars again once nothing is being typed in. Called on focusout, but also after every render,
+  // tap and viewport change: when a re-render (select onchange, filters, sheets) replaces the focused
+  // field, iOS/WebKit never fires focusout and the tab bar stayed hidden until the next text field.
+  function kbSync(delay) {
     clearTimeout(kbT);
+    if (!document.body.classList.contains('kb')) return;
     // focus moving input→input fires focusout then focusin; wait a beat before showing the bars again
     kbT = setTimeout(() => {
       if (typing(document.activeElement)) return;
       document.body.classList.remove('kb');
       window.scrollTo(window.scrollX, window.scrollY); // nudge iOS to re-anchor fixed elements
-    }, 120);
-  });
+    }, delay == null ? 120 : delay);
+  }
+  document.addEventListener('focusout', () => kbSync());
+  document.addEventListener('pointerdown', () => kbSync(250), true);
+  if (vv) vv.addEventListener('resize', () => kbSync(150));
 
   Shell.applyTheme();
   if (window.matchMedia) { const mq = matchMedia('(prefers-color-scheme: light)'); const f = () => { if (Shell.theme() === 'auto') Shell.applyTheme(); }; mq.addEventListener ? mq.addEventListener('change', f) : mq.addListener && mq.addListener(f); }

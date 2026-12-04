@@ -77,8 +77,86 @@ Crunch (Cable)|Abs|10-15|5
 Hanging Leg Raise|Abs|10-20|5
 Crunch (Machine)|Abs|10-15|5
 Ab Wheel|Abs|8-15|5`.trim().split('\n');
+  // seed v3: library expansion (merged into existing libraries once; see SEED_ADDED)
+  const SEED3 = `
+Chest Fly (Dumbbell)|Chest|10-15|5
+Incline Chest Fly (Dumbbell)|Chest|10-15|5
+Incline Chest Fly (Cable)|Chest|10-15|5
+Low to High Fly (Cable)|Chest|12-15|5
+Push Up|Chest|8-20|5
+Decline Bench Press (Barbell)|Chest|6-10|5
+Bench Press (Smith Machine)|Chest|6-10|5
+Incline Bench Press (Smith Machine)|Chest|6-10|5
+Incline Chest Press (Machine)|Chest|8-12|10
+Pendlay Row (Barbell)|Back|6-10|5
+Meadows Row (Barbell)|Back|8-12|5
+Chest Supported Row (Machine)|Back|8-12|10
+Lat Pulldown (Machine)|Back|8-12|10
+Close Grip Lat Pulldown (Cable)|Back|8-12|10
+Single Arm Lat Pulldown (Cable)|Back|10-15|5
+Neutral Grip Pull Up|Back|6-10|5
+Inverted Row|Back|8-15|5
+Pullover (Dumbbell)|Back|10-15|5
+Pullover (Machine)|Back|10-15|10
+Shrug (Cable)|Traps|10-15|5
+Shrug (Machine)|Traps|10-15|10
+Shrug (Smith Machine)|Traps|10-15|10
+Seated Lateral Raise (Dumbbell)|Side Delts|12-20|2.5
+Lean Away Lateral Raise (Cable)|Side Delts|12-20|2.5
+Arnold Shoulder Press (Dumbbell)|Side Delts|8-12|5
+Shoulder Press (Smith Machine)|Side Delts|6-10|5
+Bent Over Rear Delt Raise (Dumbbell)|Rear Delts|12-20|2.5
+Rear Delt Raise (Cable)|Rear Delts|12-20|2.5
+Reverse Crossover (Cable)|Rear Delts|12-20|2.5
+Preacher Curl (Dumbbell)|Biceps|10-15|2.5
+Preacher Curl (Barbell)|Biceps|8-12|5
+Bicep Curl (Machine)|Biceps|10-15|5
+Hammer Curl (Cable)|Biceps|10-15|5
+Concentration Curl (Dumbbell)|Biceps|10-15|2.5
+Spider Curl (Dumbbell)|Biceps|10-15|2.5
+Bayesian Curl (Cable)|Biceps|10-15|2.5
+Rope Pushdown (Cable)|Triceps|10-15|5
+Single Arm Pushdown (Cable)|Triceps|12-20|2.5
+Triceps Extension (Machine)|Triceps|10-15|5
+Skullcrusher (Dumbbell)|Triceps|10-15|5
+Triceps Kickback (Dumbbell)|Triceps|12-20|2.5
+JM Press (Barbell)|Triceps|6-10|5
+Triceps Dip (Machine)|Triceps|8-12|10
+Wrist Curl (Barbell)|Forearms|12-20|5
+Wrist Curl (Cable)|Forearms|12-20|2.5
+Reverse Wrist Curl (Dumbbell)|Forearms|12-20|2.5
+Reverse Curl (Cable)|Forearms|10-15|5
+Goblet Squat (Dumbbell)|Quads|8-15|5
+Pendulum Squat (Machine)|Quads|8-12|10
+Belt Squat (Machine)|Quads|8-12|10
+Leg Press (Single Leg)|Quads|10-15|10
+Walking Lunge (Dumbbell)|Quads|8-12|5
+Reverse Lunge (Dumbbell)|Quads|8-12|5
+Step Up (Dumbbell)|Quads|8-12|5
+Split Squat (Smith Machine)|Quads|8-12|5
+Sissy Squat|Quads|8-15|5
+Stiff Leg Deadlift (Barbell)|Hamstrings|6-10|5
+Romanian Deadlift (Smith Machine)|Hamstrings|8-12|5
+Good Morning (Barbell)|Hamstrings|8-12|5
+Standing Leg Curl (Machine)|Hamstrings|10-15|5
+Nordic Curl|Hamstrings|4-8|5
+Glute Ham Raise|Hamstrings|6-12|5
+Hip Thrust (Machine)|Glutes|8-12|10
+Hip Thrust (Smith Machine)|Glutes|8-12|10
+Glute Bridge|Glutes|10-20|5
+Glute Kickback (Machine)|Glutes|10-15|5
+Hip Abduction (Cable)|Glutes|12-20|5
+Reverse Hyperextension (Machine)|Glutes|10-15|10
+Standing Calf Raise (Smith Machine)|Calves|10-15|10
+Single Leg Calf Raise (Dumbbell)|Calves|10-15|5
+Donkey Calf Raise (Machine)|Calves|10-15|10
+Hanging Knee Raise|Abs|10-20|5
+Lying Leg Raise|Abs|10-20|5
+Decline Sit Up|Abs|10-20|5
+Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
+  SEED.push(...SEED3);
 
-  const BW = ['pull up', 'chin up', 'chest dip', 'triceps dip', 'hanging leg raise', 'ab wheel', 'back extension', 'push up', 'sit up', 'bodyweight', 'nordic', 'glute bridge', 'plank', 'inverted row', 'pistol squat', 'muscle up'];
+  const BW = ['pull up', 'chin up', 'chest dip', 'triceps dip', 'hanging leg raise', 'ab wheel', 'back extension', 'push up', 'sit up', 'bodyweight', 'nordic', 'glute bridge', 'plank', 'inverted row', 'pistol squat', 'muscle up', 'knee raise', 'lying leg raise', 'glute ham raise', 'sissy squat'];
   function inferType(name) {
     const n = String(name).toLowerCase();
     if (BW.some(b => n.includes(b)) && !/\((barbell|dumbbell|cable|machine|smith)/.test(n)) return 'Bodyweight';
@@ -127,8 +205,8 @@ Ab Wheel|Abs|8-15|5`.trim().split('\n');
   }
 
   /** Seeds added after first release: merged into existing libraries once (by seed version). */
-  const SEED_V = 2;
-  const SEED_ADDED = { 2: ['Assisted Pull Up (Machine)', 'Assisted Dip (Machine)'] };
+  const SEED_V = 3;
+  const SEED_ADDED = { 2: ['Assisted Pull Up (Machine)', 'Assisted Dip (Machine)'], 3: SEED3.map(l => l.split('|')[0]) };
 
   // ---------- program templates (whole mesocycles) ----------
   /* Items are [exercise name, sets, min?, max?]; names must exist in SEED (tested). Rep ranges default
@@ -661,7 +739,7 @@ Ab Wheel|Abs|8-15|5`.trim().split('\n');
     [/pushdown/i, 'pushdown'],
     [/overhead triceps|triceps extension/i, 'ohext'],
     [/skull/i, 'skull'],
-    [/hack squat|leg press/i, 'machsquat'],
+    [/hack squat|leg press|pendulum|belt squat/i, 'machsquat'],
     [/split squat|lunge|step ?up/i, 'lunge'],
     [/squat/i, 'squat'],
     [/leg extension/i, 'legext'],
