@@ -459,6 +459,12 @@
     const d = ui.draft, muscles = [...new Set(d.days.flatMap(x => x.items.map(i => EX[i.exId] && EX[i.exId].muscle)))].filter(Boolean);
     const { dir, comp, eff: vol } = planVol(d.days);
     muscles.push(...Object.keys(vol).filter(mu => muscles.indexOf(mu) < 0 && vol[mu] > 0));
+    // guided builds only list muscles you'll actually log sets for (or that are still short of a direct
+    // target); credit-only rows like Maintain biceps fed by rows read as "—" and are just noise
+    if (d.fromWiz) for (let i = muscles.length - 1; i >= 0; i--) {
+      const mu = muscles[i];
+      if (!(dir[mu] > 0) && !(C.directTarget(mu, d.prio[mu] || 'N', dir, comp) > 0)) muscles.splice(i, 1);
+    }
     const perDay = d.days.map(x => x.items.reduce((a, it) => a + (+it.sets || 0), 0));
     let h = brandBar()
       + (d.fromWiz && !d.editing ? `<div class="row" style="margin:2px 0 4px"><button class="sm ghost" style="padding-left:4px" onclick="G.wizStep('${d.fromWiz === 'freestyle' ? 'free' : 'split'}')">‹ Back</button><span class="sp"></span><span class="mut xs">Step 4 of 4</span></div>` : '')
