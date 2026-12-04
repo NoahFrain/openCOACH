@@ -10,7 +10,7 @@ Training, nutrition and bodyweight in one offline-first web app for iPhone and A
 | **Train** | Workout · Mesocycle · Progress. The sub-nav hides mid-workout and inside the mesocycle wizard |
 | **Food** | Log · Planner · Plan & Coach |
 | **Body** | Weigh-ins, trend weight, body composition, adaptive expenditure, intake history |
-| **More** | Backup / restore, CSV exports, appearance, units, Nutrition (sex, meals), training settings, food databases, Libraries (exercise library, food library, Templates and workout history, each on its own page), replay tutorial, erase all |
+| **More** | Backup / restore, CSV exports, appearance, units, Nutrition (sex, meals), training settings, Libraries (exercise library, food library, Templates and workout history, each on its own page), replay tutorial, erase all |
 
 ## Store apps (iOS / Android)
 
@@ -304,7 +304,7 @@ Filterable by priority tier (Priority → Normal → Maintain → All; opens on 
   - Water tracking; fiber, sodium, potassium, calcium, iron and vitamin D bars.
 - **Food search (no key, works offline):** one search box over your library and a bundled catalog, ranked together.
   - **Chain menus** (`data/chains.js`): per-serving facts copied from each chain's nutrition page, with sizes (8 ct / 12 ct, small / large). Chick-fil-A so far; add a chain by copying its block.
-  - **OpenNutrition** (`data/opennutrition.json`, ODbL): everyday, prepared and ~50 chains' restaurant foods. Credited in the results and in More → Food databases, as the license requires.
+  - **OpenNutrition** (`data/opennutrition.json`, ODbL): everyday, prepared and ~50 chains' restaurant foods. Credited in the search results and the More footer, as the license requires.
   - **USDA basics** (`data/usda.json`, public domain): Foundation Foods, SR Legacy and FNDDS survey foods. Ids match the old live USDA search, so earlier logs still line up.
   - Build both JSON files with Actions → **Food data** → Run workflow (it downloads the sources and commits the result). Without them, search still covers chain menus and your foods.
   - Search normalizes chain spellings (*chick fil a*, *Chick-fil-A®*, *CFA* → one word), stems plurals, matches prefixes and one- or two-letter typos, needs every word first and only then shows near misses. Favorites and frequent foods rank up.
@@ -361,6 +361,7 @@ Static files: upload the folder to any HTTPS host (e.g. GitHub Pages), open it i
 
 ### v1.14 — 2026-12-04
 - **Exercise library: 144 movements** (was 69). New chest, back, delt, arm, leg, glute, calf and ab variations; existing libraries get them merged once (seed v3), skipping any name or id already there. Pendulum and belt squats count as machine squats.
+- **Food databases card removed** from More; data credits moved to the More footer.
 - **USDA API key removed.** Basic USDA foods are bundled and Open Food Facts covers branded items and barcodes keylessly, so the optional key field, its live search and its barcode fallback are gone. Any saved key is dropped on load.
 - **Progress:** tier filter reads Priority, Normal, Maintain, All and opens on Priority (first tier with logged lifts). Chart edge dates no longer clip on the right.
 - **More → Libraries → Workout history** is its own page instead of a long list at the bottom of More.

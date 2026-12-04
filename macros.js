@@ -969,15 +969,6 @@
     h += `<button class="ghost" style="width:100%" onclick="M.mealsReset()">Reset to Breakfast, Lunch, Dinner, Snacks</button>`;
     return h;
   }
-  function foodDbHTML() {
-    return `<div class="card">
-      <div class="row" style="margin-bottom:8px"><b class="sm sp">Built-in food catalog</b><span class="chip ok-chip">No key needed</span></div>
-      <div class="xs mut" style="margin-bottom:10px">Search runs on this device: your foods, chain-restaurant menus copied from each chain's nutrition page, <a href="https://www.opennutrition.app" target="_blank" rel="noopener" onclick="if(window.Native){Native.open(this.href);return false}">OpenNutrition</a> (ODbL; thousands of common and restaurant foods) and USDA FoodData Central's basic foods (public domain). It works offline.${CATALOG.loaded ? ` Loaded: ${Object.values(CATALOG.lists).reduce((a, l) => a + l.length, 0) + CATALOG.chains.length} foods.` : ''}</div>
-      <div class="row" style="margin-bottom:8px"><b class="sm sp">Open Food Facts</b><span class="chip ok-chip">No key needed</span></div>
-      <div class="xs mut" style="margin-bottom:10px">Packaged foods and barcodes, © Open Food Facts contributors (ODbL). Press Search (Enter) to include it; its search is limited to about 10 a minute, barcode lookups aren't.</div>
-      <div class="xs mut">Any online food you log or scan is cached locally for offline use.</div>
-    </div>`;
-  }
   function libraryHTML(full) {
     return `<div class="card">
       <div class="row" style="margin-bottom:10px"><input placeholder="Filter foods…" value="${esc(ui.foodQ)}" oninput="mui_foodQ(this.value)"><button class="sm pri" onclick="M.openFoodEdit(null)">+ Food</button></div>
@@ -1970,7 +1961,7 @@
     upsertWeight,
     hasData: () => !!(Object.keys(S.logs).length || S.weights.length || S.goal),
     hasGoal: () => !!S.goal,
-    checkInDue, todayCard, unitsHTML, foodDbHTML, libraryHTML, nutritionSettingsHTML, mealSettingsHTML,
+    checkInDue, todayCard, unitsHTML, libraryHTML, nutritionSettingsHTML, mealSettingsHTML,
     foodCount: () => visibleFoods().length,
   };
 })();
