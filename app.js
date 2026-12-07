@@ -4,7 +4,7 @@
 (function () {
   'use strict';
   const Shell = window.Shell, GAINS = window.GAINS, MACROS = window.MACROS, MC = window.MCore;
-  const BUILD = 'v1.16 · 2026-12-07';
+  const BUILD = 'v1.17 · 2026-12-07';
   const TUTORIAL_V = 1; // bump to re-show the tutorial to everyone after a major feature
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -168,6 +168,8 @@
      each module. Nothing leaves the phone unless the user copies or shares it. */
   const AI_PROMPT = `You are my hypertrophy and nutrition coach. Below is an export from my tracking app, openCOACH: mesocycles with weekly sets per muscle (Priority / Normal / Maintain), double progression inside each rep range, RIR dropping 1 per week, per-workout feedback (pump, joint pain, soreness, workload), and adaptive calorie targets from my weight trend and intake.
 
+If there is a CHECK-IN or STANDING NOTES section, read it first. Never program against my standing notes (injuries, equipment, schedule, exercises I won't do), fit the plan to the days and minutes I said I have, and weigh sleep, stress, energy, motivation and hunger when deciding how hard to push.
+
 Please:
 1. ADHERENCE: compare what I planned with what I actually did, for training and for food. Tell me whether the setup itself is making it hard to stick to: days per week or which weekdays, session length vs. the time I actually spend, total sets, exercise choice, calorie or protein targets, number of meals. Point to the numbers that show it.
 2. TRAINING CHANGES: as a coach, give concrete modifications: sets per muscle, split or days per week, exercise swaps (start with anything marked stalled or poor fit, and keep what works for me), rep ranges, session length, deload timing. Write them so I can type them into the app: per day, exercise, sets x rep range.
@@ -183,16 +185,26 @@ Please:
  "nutrition": {"kcal": 2600, "protein": 190, "carbs": 280, "fat": 75}}
 \`\`\`
 Priorities: "P" (Priority), "M" (Maintain); muscles not listed are Normal. Weeks 3-8, the last one is the deload when "deload" is true. Write out every training day of the week.`;
+  /* Check-in and standing notes live in Shell.meta.ai (backed up with everything else). A check-in
+     saved today rides along with every copy today. */
+  const aiMeta = () => Shell.meta.ai || (Shell.meta.ai = { notes: {}, checkins: [] });
+  function todayCheckin() {
+    const l = aiMeta().checkins, c = l[l.length - 1];
+    return c && new Date(c.t).toDateString() === new Date().toDateString() ? c : null;
+  }
   function aiText() {
     const tr = GAINS.aiSummary(), nu = MACROS.aiSummary();
     if (!tr && !nu) return '';
-    return [AI_PROMPT, '', `--- openCOACH export, ${MC.dateKey()}, weights in ${Shell.unit()} ---`, '', tr || '## TRAINING\nNo mesocycle or workouts logged yet.', '', nu || '## NUTRITION\nNo goal or food logged yet.', '', '## MY EXERCISE LIBRARY (use these exact names in the program block)', GAINS.aiLibrary()].join('\n');
+    const ck = CkCore.checkinText(todayCheckin(), aiMeta().checkins, aiMeta().notes);
+    return [AI_PROMPT, '', `--- openCOACH export, ${MC.dateKey()}, weights in ${Shell.unit()} ---`, '', ...(ck ? [ck, ''] : []), tr || '## TRAINING\nNo mesocycle or workouts logged yet.', '', nu || '## NUTRITION\nNo goal or food logged yet.', '', '## MY EXERCISE LIBRARY (use these exact names in the program block)', GAINS.aiLibrary()].join('\n');
   }
   function aiCardHTML() {
     const ok = !!(GAINS.hasData() || MACROS.hasData());
     return `<div class="card"><div class="row" style="align-items:flex-start"><div class="sp"><b>AI coach summary</b><div class="xs mut" style="margin-top:3px">Copy your current program, diet setup and how well you've stuck to them, with coaching instructions, then paste into ChatGPT, Claude or Gemini.</div></div><button class="sm ghost" onclick="Shell.aiHelp()">How to use</button></div>
       <div class="g2" style="margin-top:12px"><button class="pri" ${ok ? '' : 'disabled'} onclick="Shell.aiCopy()">Copy summary</button><button ${ok ? '' : 'disabled'} onclick="Shell.aiPreview()">Preview</button></div>
       <button style="width:100%;margin-top:8px" onclick="Shell.aiImport()">Import program from AI</button>
+      <div class="g2" style="margin-top:8px"><button class="sm" onclick="Shell.ckOpen()">Check-in${todayCheckin() ? ' ✓' : ''}</button><button class="sm" onclick="Shell.ckNotes()">Standing notes${Object.values(aiMeta().notes || {}).some(v => v && v.trim()) ? ' ✓' : ''}</button></div>
+      ${(() => { const l = aiMeta().checkins, c = l[l.length - 1]; return c ? `<div class="xs dim" style="margin-top:6px">Last check-in ${esc(new Date(c.t).toLocaleDateString())}${todayCheckin() ? ': included in today\'s copies' : ''}</div>` : ''; })()}
       ${ok ? '' : '<div class="xs dim" style="margin-top:8px">Log a few workouts or food days first.</div>'}
       <div class="xs dim" style="margin-top:9px">Nothing is sent anywhere by the app. The text only leaves your phone if you paste or share it.</div></div>`;
   }
@@ -203,7 +215,9 @@ Priorities: "P" (Priority), "M" (Maintain); muscles not listed are Normal. Weeks
       document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, t.length); const ok = document.execCommand('copy'); ta.remove(); return ok;
     } catch (e) { return false; }
   }
-  Shell.aiCopy = async () => {
+  Shell.aiCopy = async (direct) => {
+    if (!direct && !todayCheckin()) { if (!aiText()) { toast('Nothing to summarize yet'); return; } ui.modal = { type: 'ai', view: 'ask' }; render(); return; }
+    if (direct) { ui.modal = ui.modal && ui.modal.view === 'preview' ? ui.modal : null; render(); }
     const t = aiText(); if (!t) { toast('Nothing to summarize yet'); return; }
     if (await copyText(t)) toast('Copied. Paste it into your AI chat');
     else { ui.modal = { type: 'ai', view: 'preview' }; render(); toast('Copy blocked: select the text and copy it'); }
@@ -211,24 +225,74 @@ Priorities: "P" (Priority), "M" (Maintain); muscles not listed are Normal. Weeks
   Shell.aiShare = () => {
     const t = aiText(); if (!t) return;
     if (navigator.share) navigator.share({ text: t, title: 'openCOACH summary' }).catch(() => { });
-    else Shell.aiCopy();
+    else Shell.aiCopy(true);
   };
+  // --- check-in form (ui.ck) and standing notes
+  Shell.ckOpen = (thenCopy) => { const l = aiMeta().checkins, t = todayCheckin(); ui.ck = t ? JSON.parse(JSON.stringify(t)) : CkCore.prefill(l); ui.ck.c = ui.ck.c || {}; ui.ck.copy = !!thenCopy; ui.ck.open = {}; ui.modal = { type: 'ai', view: 'ck' }; render(); };
+  Shell.ckSet = (k, v) => { ui.ck[k] = ui.ck[k] === v ? null : v; render(); };
+  Shell.ckText = (k, v) => { ui.ck[k] = v; };
+  Shell.ckCm = (k, v) => { ui.ck.c[k] = v; };
+  Shell.ckCmOpen = (k) => { ui.ck.open[k] = true; render(); const el = document.getElementById('ckc_' + k); if (el) el.focus(); };
+  Shell.ckSave = () => {
+    const f = ui.ck, c = { c: {} };
+    CkCore.QUESTIONS.forEach(q => { if (f[q.k] != null && f[q.k] !== '') c[q.k] = f[q.k]; const cm = f.c[q.k] && f.c[q.k].trim(); if (cm) c.c[q.k] = cm; });
+    if (c.pain && c.pain !== 'none' && f.painWhere && f.painWhere.trim()) c.painWhere = f.painWhere.trim();
+    if (f.notes && f.notes.trim()) c.notes = f.notes.trim();
+    const copy = f.copy; ui.ck = null;
+    if (!CkCore.hasAnswers(c)) { toast('Nothing filled in'); if (copy) Shell.aiCopy(true); else Shell.aiClose(); return; }
+    aiMeta().checkins = CkCore.addCheckin(aiMeta().checkins, c); Shell.save();
+    if (copy) Shell.aiCopy(true); else { ui.modal = null; render(); toast('Check-in saved: included in today\'s copies'); }
+  };
+  Shell.ckNotes = () => { ui.ckn = Object.assign({}, aiMeta().notes); ui.modal = { type: 'ai', view: 'notes', back: ui.modal && ui.modal.view === 'ck' ? 'ck' : null }; render(); };
+  Shell.ckNote = (k, v) => { ui.ckn[k] = v; };
+  Shell.ckNotesSave = () => {
+    const n = {}; CkCore.STANDING.forEach(s => { const v = (ui.ckn[s.k] || '').trim(); if (v) n[s.k] = v; });
+    aiMeta().notes = n; Shell.save(); const back = ui.modal.back; ui.ckn = null;
+    ui.modal = back && ui.ck ? { type: 'ai', view: 'ck' } : null; render(); toast('Standing notes saved');
+  };
+  Shell.ckNotesBack = () => { const back = ui.modal.back; ui.ckn = null; ui.modal = back && ui.ck ? { type: 'ai', view: 'ck' } : null; render(); };
   Shell.aiPreview = () => { ui.modal = { type: 'ai', view: 'preview' }; render(); };
   Shell.aiHelp = () => { ui.modal = { type: 'ai', view: 'help' }; render(); };
   Shell.aiImport = () => { ui.modal = null; GAINS.aiImport(); };
   Shell.aiClose = () => { ui.modal = null; render(); };
   function aiModal() {
     const q = ui.modal, close = `<button class="ico ghost" aria-label="Close" onclick="Shell.aiClose()">✕</button>`;
+    const sheet = (title, body) => `<div class="modal" onclick="if(event.target===this)Shell.aiClose()"><div class="sheet"><div class="row" style="margin-bottom:6px"><h1 class="sp" style="font-size:20px;margin:0">${title}</h1>${close}</div>${body}</div></div>`;
+    if (q.view === 'ask') return sheet('Add a quick check-in?', `<div class="sm mut" style="margin-bottom:12px">About 30 seconds, like a check-in with a coach: sleep, stress, energy, motivation, hunger, time you have next block, pain, goal, plus any notes. It gives the AI the context your logs can't. Last answers are filled in.</div>
+      <button class="pri" style="width:100%" onclick="Shell.ckOpen(true)">Check in, then copy</button>
+      <button style="width:100%;margin-top:8px" onclick="Shell.aiCopy(true)">Copy without a check-in</button>
+      <div class="xs dim" style="margin-top:10px">Standing notes (injuries, equipment, schedule) are included either way.</div>`);
+    if (q.view === 'ck') {
+      const f = ui.ck;
+      const body = CkCore.QUESTIONS.map(qq => {
+        const opts = qq.scale || qq.opts, cm = f.c[qq.k] || '', showCm = cm || f.open[qq.k];
+        return `<div class="fb-q" style="margin-top:12px"><div class="row"><span class="xs mut sp">${esc(qq.label)}</span>${showCm ? '' : `<button class="xs ghost" style="min-height:24px;padding:0 4px" onclick="Shell.ckCmOpen('${qq.k}')">+ comment</button>`}</div>
+          <div class="fb-opts" style="margin-top:4px">${opts.map(([v, l]) => `<button class="chip num ${f[qq.k] === v ? 'sel' : ''}" onclick="Shell.ckSet('${qq.k}',${typeof v === 'number' ? v : `'${v}'`})">${qq.scale ? v + (l ? ' <span class="xs" style="opacity:.7">' + esc(l) + '</span>' : '') : esc(l)}</button>`).join('')}</div>
+          ${qq.where && f.pain && f.pain !== 'none' ? `<input style="margin-top:6px" placeholder="Where? e.g. left elbow on pressing" value="${esc(f.painWhere || '')}" oninput="Shell.ckText('painWhere',this.value)">` : ''}
+          ${showCm ? `<input id="ckc_${qq.k}" style="margin-top:6px" placeholder="Comment (optional)" value="${esc(cm)}" oninput="Shell.ckCm('${qq.k}',this.value)">` : ''}</div>`;
+      }).join('');
+      return sheet('Check-in', `<div class="xs mut">Tap what fits; skip anything. Tap again to clear.</div>${body}
+        <div class="fb-q" style="margin-top:14px"><div class="xs mut">Anything else your coach should know?</div><textarea rows="3" style="margin-top:4px" placeholder="e.g. travel week 3, hate lunges, gym got a pendulum squat" oninput="Shell.ckText('notes',this.value)">${esc(f.notes || '')}</textarea></div>
+        <button class="sm ghost" style="margin-top:8px;padding-left:2px" onclick="Shell.ckNotes()">Standing notes (injuries, equipment, schedule) ›</button>
+        <button class="pri" style="width:100%;margin-top:10px" onclick="Shell.ckSave()">${f.copy ? 'Save & copy summary' : 'Save check-in'}</button>`);
+    }
+    if (q.view === 'notes') {
+      const n = ui.ckn || {};
+      return sheet('Standing notes', `<div class="sm mut" style="margin-bottom:6px">Saved and sent with every summary until you change them. The AI is told never to program against these.</div>
+        ${CkCore.STANDING.map(st => `<label class="xs mut" style="display:block;margin-top:10px">${esc(st.label)}<textarea rows="2" style="margin-top:4px" placeholder="${esc(st.ph)}" oninput="Shell.ckNote('${st.k}',this.value)">${esc(n[st.k] || '')}</textarea></label>`).join('')}
+        <div class="g2" style="margin-top:12px"><button onclick="Shell.ckNotesBack()">${q.back ? '‹ Back' : 'Cancel'}</button><button class="pri" onclick="Shell.ckNotesSave()">Save</button></div>`);
+    }
     if (q.view === 'help') {
       const step = (n, t, d) => `<div class="row" style="align-items:flex-start;gap:12px;padding:10px 0;border-top:1px solid var(--line)"><span class="chip sel num" style="min-width:28px;text-align:center">${n}</span><div class="sp"><b class="sm">${t}</b><div class="xs mut" style="margin-top:3px">${d}</div></div></div>`;
       return `<div class="modal" onclick="if(event.target===this)Shell.aiClose()"><div class="sheet"><div class="row" style="margin-bottom:6px"><h1 class="sp" style="font-size:20px;margin:0">Using the AI coach summary</h1>${close}</div>
         <div class="sm mut" style="margin-bottom:8px">Get a second opinion on your setup from the AI you already use. Works best after 2 or more weeks of logging.</div>
-        ${step(1, 'Copy', 'Tap <b>Copy summary</b>. It holds your current mesocycle (days, exercises, sets, rep ranges, priorities), your nutrition goal and targets, how much of the plan you actually did, your feedback, which lifts work for you and which stalled, and the last 28 days of food and weight.')}
-        ${step(2, 'Paste', 'Open ChatGPT, Claude or Gemini, start a new chat and paste. The coaching instructions are already at the top, so you don’t need to type a question.')}
-        ${step(3, 'Read the adherence part first', 'If it says the plan doesn’t fit your week (sessions running long, one day always skipped, weekend calories way off), fix that before adding volume.')}
-        ${step(4, 'Push back and follow up', 'Ask "why?", tell it your schedule or equipment, or ask for a 4-day version. It only knows what is in the summary.')}
-        ${step(5, 'Import the program', 'When the AI gives you a program, it ends with an <b>opencoach</b> code block. Copy its reply, come back here and tap <b>Import program from AI</b>, then paste. You review it first: exercises it couldn’t match to your library get a Pick or Drop, then it opens in the builder as a new mesocycle or applied to your current block. Nothing changes until you save. No block? Ask it: “give me that as the opencoach block”.')}
-        ${step(6, 'Repeat every block', 'Copy a fresh summary at the end of each mesocycle or after a weekly check-in, and compare.')}
+        ${step(1, 'Copy', 'Tap <b>Copy summary</b>. It holds your check-in and standing notes, your current mesocycle (days, exercises, sets, rep ranges, priorities), your nutrition goal and targets, how much of the plan you actually did, your feedback, which lifts work for you and which stalled, and the last 28 days of food and weight.')}
+        ${step(2, 'Check in (optional)', 'Copy asks for a 30-second check-in: sleep, stress, energy, motivation, hunger, days and minutes you have next block, pain, goal, and notes. <b>Standing notes</b> (injuries, equipment, schedule, exercises you won’t do) are saved and sent every time. The AI sees trends across check-ins, like sleep 4→3→2.')}
+        ${step(3, 'Paste', 'Open ChatGPT, Claude or Gemini, start a new chat and paste. The coaching instructions are already at the top, so you don’t need to type a question.')}
+        ${step(4, 'Read the adherence part first', 'If it says the plan doesn’t fit your week (sessions running long, one day always skipped, weekend calories way off), fix that before adding volume.')}
+        ${step(5, 'Push back and follow up', 'Ask "why?", tell it your schedule or equipment, or ask for a 4-day version. It only knows what is in the summary.')}
+        ${step(6, 'Import the program', 'When the AI gives you a program, it ends with an <b>opencoach</b> code block. Copy its reply, come back here and tap <b>Import program from AI</b>, then paste. You review it first: exercises it couldn’t match to your library get a Pick or Drop, then it opens in the builder as a new mesocycle or applied to your current block. Nothing changes until you save. No block? Ask it: “give me that as the opencoach block”.')}
+        ${step(7, 'Repeat every block', 'Copy a fresh summary at the end of each mesocycle or after a weekly check-in, and compare.')}
         <div class="xs dim" style="margin-top:10px">AI suggestions are not medical advice and can be wrong. The summary includes training and diet data; only paste it into services you trust.</div>
         <button class="pri" style="width:100%;margin-top:12px" onclick="Shell.aiClose();Shell.aiCopy()">Copy summary</button></div></div>`;
     }

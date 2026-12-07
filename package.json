@@ -4,7 +4,7 @@
   "private": true,
   "description": "openCOACH: training, nutrition and bodyweight. One codebase for the web app (GitHub Pages) and the iOS / Android store apps (Capacitor).",
   "scripts": {
-    "test": "node gains-core.test.js && node --test macros-core.test.js food-search.test.js",
+    "test": "node gains-core.test.js && node --test macros-core.test.js food-search.test.js checkin-core.test.js",
     "build": "node scripts/build-web.mjs",
     "sync": "npm run build && npx cap sync",
     "ios": "npm run sync && npx cap open ios",
