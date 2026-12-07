@@ -350,4 +350,20 @@ console.log('templates + week-over-week: all tests passed');
   const p3 = C.generatePlan({ days: 4, prio: {}, type: 'upper-lower', exercises: real, ratings: { [fav.id]: { tier: 'good' } } });
   assert.ok(p3.some(d => d.items.some(it => it.exId === fav.id)), 'well-rated lift picked: ' + fav.name);
 }
+// adherence: planned vs done per week and per day
+{
+  const ex = { a: { muscle: 'Chest' }, b: { muscle: 'Back' } };
+  const meso = { weeks: 5, deload: true, week: 3, prio: {}, days: [{ id: 'd1', name: 'Upper', items: [{ pid: 'p1', exId: 'a', sets: 3 }, { pid: 'p2', exId: 'b', sets: 3 }] }, { id: 'd2', name: 'Lower', items: [{ pid: 'p3', exId: 'b', sets: 4 }] }] };
+  const S = (week, dayId, items, mins) => ({ week, dayId, start: 0, end: mins * 60000, items });
+  const set = (n) => Array.from({ length: n }, () => ({ done: true, t: '' }));
+  const ss = [S(1, 'd1', [{ pid: 'p1', exId: 'a', sets: set(3) }, { pid: 'p2', exId: 'b', sets: set(3) }], 60), S(1, 'd2', [{ pid: 'p3', exId: 'b', sets: set(4) }], 40),
+    S(2, 'd1', [{ pid: 'p1', exId: 'a', sets: set(2) }], 30), S(3, 'd1', [{ pid: 'p1', exId: 'a', sets: set(3) }], 30)];
+  const r = C.mesoAdherence(meso, ss, ex);
+  assert.strictEqual(r.weeks.length, 3); assert.ok(r.weeks[2].partial, 'current week still open');
+  assert.strictEqual(r.sessRate, 3 / 4, 'missed Lower in week 2');
+  assert.strictEqual(r.setRate, 12 / 20);
+  const up = r.days.find(d => d.id === 'd1'), lo = r.days.find(d => d.id === 'd2');
+  assert.deepStrictEqual([up.done, up.of, up.skipped, up.mins], [2, 2, 1, 45]);
+  assert.deepStrictEqual([lo.done, lo.of], [1, 2]);
+}
 console.log('v1.15: all tests passed');

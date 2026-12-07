@@ -1110,6 +1110,85 @@
     return S.exercises.filter(e => (!q.muscle || e.muscle === q.muscle) && (!q.tf || (e.type || 'Other') === q.tf) && e.name.toLowerCase().includes(s)).map(e => `<div class="li" onclick="G.pick('${e.id}')"><span class="sp sm">${esc(e.name)} ${rateTag(e.id)}</span><span class="chip">${esc(e.type || 'Other')}</span><span class="chip">${esc(e.muscle)}</span></div>`).join('') || '<div class="mut sm" style="padding:14px 2px">No match — tap ＋ to create it.</div>';
   }
 
+  // ---------- AI coach summary (More → AI coach) ----------
+  /** Plain-text training export for pasting into ChatGPT / Claude / Gemini: the current block as
+   * set up, planned vs done, feedback, personal movement ratings. '' when there's nothing to say. */
+  function aiSummary() {
+    const m = activeMeso(), u = Shell.unit(), L = [], pct = (x) => x == null ? 'n/a' : Math.round(x * 100) + '%';
+    const recent = S.sessions.filter(s => s.start > Date.now() - 56 * 864e5);
+    if (!m && !recent.length) return '';
+    L.push('## TRAINING');
+    if (m) {
+      const pr = (k) => Object.keys(m.prio || {}).filter(mu => m.prio[mu] === k);
+      L.push(`Current mesocycle: "${m.name}", week ${m.week} of ${m.weeks}${C.isDeload(m, m.week) ? ' (deload week)' : ''}${m.early ? ` (deloading early; planned ${m.planWeeks} weeks)` : m.deload ? ', deload in the final week' : ', no deload planned'}. Started ${dstr(m.start)}.`);
+      L.push(`Schedule: ${m.days.length} days/week, ${isFixed(m) ? 'fixed weekdays' : 'asynchronous (days run in order whenever I train)'}. Default rest ${mmss(S.settings.rest)}. Progression: double progression in each rep range; RIR starts at ${m.startRIR ?? 3} and drops 1 per week.`);
+      L.push(`Muscle priorities: Priority = ${pr('P').join(', ') || 'none'}; Maintain = ${pr('M').join(', ') || 'none'}; everything else Normal.`);
+      L.push('', '### Plan (sets x rep range)');
+      m.days.forEach(d => {
+        const sets = d.items.reduce((a, it) => a + (+it.sets || 0), 0), min = C.estMinutes(d.items, null, (it) => restOf(EX[it.exId]));
+        L.push(`${d.name}${isFixed(m) && Number.isInteger(d.dow) ? ' (' + DOW[d.dow] + ')' : ''}: ${sets} sets, ~${min} min planned`);
+        d.items.forEach(it => { const ex = EX[it.exId]; if (ex) L.push(`- ${ex.name} [${ex.muscle}]: ${it.sets} x ${it.min}-${it.max}`); });
+      });
+      const { dir, comp, eff } = planVol(m.days);
+      L.push('', '### Weekly direct sets per muscle (effective incl. half credit from compounds) vs target');
+      Object.keys(eff).sort((a, b) => C.DAY_ORDER.indexOf(a) - C.DAY_ORDER.indexOf(b)).forEach(mu => {
+        L.push(`- ${mu} (${{ P: 'Priority', N: 'Normal', M: 'Maintain' }[prioOf(m, mu)]}): ${dir[mu] || 0} direct, ${eff[mu]} effective; target ${C.weeklyTarget(mu, prioOf(m, mu))} effective`);
+      });
+      // adherence
+      const ad = C.mesoAdherence(m, S.sessions.filter(s => s.mesoId === m.id), EX);
+      L.push('', '### Adherence this block (planned vs done)');
+      L.push(`Sessions completed: ${pct(ad.sessRate)} · working sets completed: ${pct(ad.setRate)} (finished weeks only; planned sets come from the current plan, so approximate)`);
+      ad.weeks.forEach(w => L.push(`- Week ${w.week}${w.deload ? ' (deload)' : ''}${w.partial ? ' (in progress)' : ''}: ${w.done}/${w.planned} sessions, ${w.sets}/${w.plannedSets} working sets`));
+      const fullWks = ad.weeks.filter(w => !w.partial).length;
+      if (fullWks) L.push('By training day (finished weeks):');
+      else L.push('No finished weeks in this block yet.');
+      if (fullWks) ad.days.forEach(d => {
+        const plan = m.days.find(x => x.id === d.id), est = C.estMinutes(plan.items, null, (it) => restOf(EX[it.exId]));
+        L.push(`- ${d.name}${Number.isInteger(d.dow) && isFixed(m) ? ' (' + DOW[d.dow] + ')' : ''}: done ${d.done}/${d.of} weeks, ${d.sets}/${d.plannedSets} sets${d.mins != null ? `, avg ${d.mins} min (planned ~${est})` : ''}${d.skipped ? `, ${d.skipped} movement${d.skipped === 1 ? '' : 's'} skipped` : ''}`);
+      });
+      // a young block says little: add the previous one's adherence
+      const prev = fullWks < 2 && [...S.mesos].filter(x => x.ended && x.id !== m.id).sort((a, b) => b.start - a.start)[0];
+      if (prev) {
+        const pa = C.mesoAdherence(prev, S.sessions.filter(s => s.mesoId === prev.id), EX);
+        L.push(`Previous block "${prev.name}" (${prev.days.length} days/week, ${prev.weeks} weeks, reached week ${prev.week}): sessions ${pct(pa.sessRate)}, sets ${pct(pa.setRate)}.`);
+        pa.days.filter(d => d.of).forEach(d => L.push(`- ${d.name}: done ${d.done}/${d.of} weeks${d.mins != null ? `, avg ${d.mins} min` : ''}${d.skipped ? `, ${d.skipped} movements skipped` : ''}`));
+      }
+      // feedback
+      const fbS = S.sessions.filter(s => s.mesoId === m.id && s.fb), agg = {};
+      fbS.forEach(s => Object.entries(s.fb).forEach(([mu, f]) => {
+        const a = agg[mu] || (agg[mu] = { n: 0, skip: 0, still: 0, over: 0, easy: 0, joint: 0, lowPump: 0, greatPump: 0, net: 0 });
+        if (!f || f.skip) { a.skip++; return; }
+        const x = C.fbFlat(f); a.n++;
+        if (x.sore === 'still') a.still++; if (x.work === 'over') a.over++; if (x.work === 'easy') a.easy++;
+        if (x.joint && x.joint !== 'none') a.joint++; if (x.pump === 'low') a.lowPump++; if (x.pump === 'great') a.greatPump++;
+        a.net += f.delta || 0;
+      }));
+      if (Object.keys(agg).length) {
+        L.push('', '### Per-muscle feedback this block (count of workouts)');
+        Object.entries(agg).forEach(([mu, a]) => L.push(`- ${mu}: ${a.n} rated${a.skip ? `, ${a.skip} skipped` : ''}; still sore ${a.still}, workload too much ${a.over}, easy ${a.easy}, joint pain ${a.joint}, low pump ${a.lowPump}, great pump ${a.greatPump}; net set change ${a.net > 0 ? '+' : ''}${a.net}`));
+      }
+    }
+    // other training outside the block
+    const quick = recent.filter(s => s.quick).length, wk8 = recent.length / 8;
+    L.push('', `Last 8 weeks: ${recent.length} workouts (${Math.round(wk8 * 10) / 10}/week)${quick ? `, ${quick} of them quick workouts outside the mesocycle` : ''}.`);
+    // movement ratings
+    const R = ratings(), rated = Object.entries(R).filter(([id]) => EX[id] && S.sessions.some(s => s.start > Date.now() - 120 * 864e5 && s.items.some(i => i.exId === id)));
+    const line = ([id, r]) => `- ${EX[id].name} [${EX[id].muscle}]: score ${r.score}${r.pump != null ? ', pump ' + ['low', 'moderate', 'great'][Math.round(r.pump)] : ''}${r.joint >= 0.75 ? ', joint pain' : ''}${r.pct != null ? `, e1RM ${r.pct > 0 ? '+' : ''}${r.pct}%/week` : ''}${r.stall ? ', STALLED' : ''}`;
+    const good = rated.filter(([, r]) => r.tier === 'good' && !r.stall), bad = rated.filter(([, r]) => r.stall || r.tier === 'poor');
+    if (good.length || bad.length) {
+      L.push('', '### My movement ratings (from my pump/joint feedback and e1RM trend)');
+      if (good.length) { L.push('Working well:'); good.forEach(x => L.push(line(x))); }
+      if (bad.length) { L.push('Stalled or poor fit:'); bad.forEach(x => L.push(line(x))); }
+    }
+    // recent lift performance
+    if (m) {
+      const ids = [...new Set(m.days.flatMap(d => d.items.map(it => it.exId)))].filter(id => EX[id]);
+      const rows = ids.map(id => { const ex = EX[id], ser = C.exerciseSeries(S.sessions, id, { mode: loadOf(ex), bwAt }); return ser.length ? `- ${ex.name}: best e1RM ${Math.round(+fw(Math.max(...ser.map(p => p.e1))))} ${u}, last ${Math.round(+fw(ser[ser.length - 1].e1))} ${u} over ${ser.length} session${ser.length === 1 ? '' : 's'}${loadOf(ex) !== 'ext' ? ' (incl. bodyweight)' : ''}` : ''; }).filter(Boolean);
+      if (rows.length) { L.push('', '### Estimated 1RM by lift (this block\'s lifts, all-time sessions)'); L.push(...rows); }
+    }
+    return L.join('\n');
+  }
+
   // ---------- render (the shell draws the page; this module supplies its views) ----------
   function render() { Shell.render(); }
   const VIEWS = { train: () => viewTrain(), meso: () => viewMeso(), prog: () => viewProg() };
@@ -1517,6 +1596,7 @@
     takeLegacyBW() { const l = S._legacyBW; delete S._legacyBW; return l || null; },
     hasData: () => !!(S.sessions.length || S.mesos.length),
     hasActiveMeso: () => !!activeMeso(),
+    aiSummary,
     dayInfo,
     settingsHTML, historyHTML, libraryHTML, todayCard, templatesHTML,
     templateCount: () => C.PROGRAMS.length + C.WORKOUTS.length + S.programs.length + S.wtemplates.length,

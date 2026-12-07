@@ -1053,6 +1053,40 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
     return Math.max(...recent.map(p => p.e1)) <= Math.max(...prior.map(p => p.e1)) * 1.0;
   }
 
+  // ---------- adherence (AI coach summary) ----------
+  /* Planned vs done for one mesocycle, from the current plan (feedback may have changed set counts
+     along the way, so planned sets are approximate). sessions: this meso's finished sessions.
+     -> {weeks: [{week, done, planned, sets, plannedSets, partial}], days: [{id, name, done, of, sets, plannedSets,
+        mins, skipped}], sessRate, setRate} — rates over finished weeks only (current week if complete). */
+  function mesoAdherence(meso, sessions, exById) {
+    const mu = (it) => exById[it.exId] && exById[it.exId].muscle;
+    const plannedFor = (d, wk) => d.items.reduce((a, it) => a + plannedSets(it.sets, meso.prio && meso.prio[mu(it)], wk, meso), 0);
+    const hard = (s) => s.items.reduce((a, it) => a + it.sets.filter(x => x.done !== false && isHard(x)).length, 0);
+    const weeks = [], last = Math.max(1, meso.week || 1);
+    for (let wk = 1; wk <= last; wk++) {
+      const ss = sessions.filter(s => s.week === wk), ids = new Set(ss.map(s => s.dayId));
+      const done = meso.days.filter(d => ids.has(d.id)).length;
+      weeks.push({ week: wk, done, planned: meso.days.length, sets: ss.reduce((a, s) => a + hard(s), 0),
+        plannedSets: meso.days.reduce((a, d) => a + plannedFor(d, wk), 0), deload: isDeload(meso, wk), partial: wk === last && done < meso.days.length });
+    }
+    const full = weeks.filter(w => !w.partial);
+    const days = meso.days.map(d => {
+      const ss = sessions.filter(s => s.dayId === d.id && full.some(w => w.week === s.week));
+      const byWk = {}; ss.forEach(s => { (byWk[s.week] = byWk[s.week] || []).push(s); });
+      const one = Object.values(byWk).map(a => a[a.length - 1]);           // a redo counts once: the last one
+      const pids = new Set(d.items.map(it => it.pid).filter(Boolean));
+      const skipped = one.reduce((a, s) => a + [...pids].filter(pid => !s.items.some(it => it.pid === pid)).length, 0);
+      const mins = one.filter(s => s.end > s.start).map(s => (s.end - s.start) / 60000);
+      return { id: d.id, name: d.name, dow: d.dow, done: one.length, of: full.length,
+        sets: one.reduce((a, s) => a + hard(s), 0), plannedSets: one.reduce((a, s) => a + plannedFor(d, s.week), 0),
+        mins: mins.length ? Math.round(mins.reduce((a, b) => a + b, 0) / mins.length) : null, skipped };
+    });
+    const sum = (a, k) => a.reduce((x, w) => x + w[k], 0);
+    return { weeks, days,
+      sessRate: full.length ? sum(full, 'done') / sum(full, 'planned') : null,
+      setRate: full.length && sum(full, 'plannedSets') ? sum(full, 'sets') / sum(full, 'plannedSets') : null };
+  }
+
   // ---------- CSV ----------
   function csvCell(v) { v = String(v ?? ''); return /[",\n\r;]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
   const pad = (n) => String(n).padStart(2, '0');
@@ -1090,6 +1124,6 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
     return rows.join('\n') + '\n';
   }
 
-  const api = { deloadEarly, undoEarlyDeload, fbMoves, fbFlat, fbPrefs, FB_MV, FB_MU, moveRating, RATE_GOOD, RATE_POOR, patternOf, guessPattern, PATTERN_LABELS, ISO_PATTERNS, isIso, genCandidates, ANCHORS, LOADS, inferLoad, effW, fromEff, SET_TYPES, isWork, isHard, SEED_V, SEED_ADDED, WARMUP_SCHEMES, warmups, FB_Q, fbComplete, volumeDelta, distributeSets, weeklyCeiling, addRoom, sessionCap, SESSION_MAX, MAX_PRIO, OVERLAP, indirectSets, directTarget, directTargets, effectiveVolume, nextPrio, prioCount, clamp, TYPES, inferType, MUSCLES, VOL, UPPER, LOWER, DAY_ORDER, weeklyTarget, buildSplit, chunkSets, generatePlan, planVolume, missingMuscles, TEMPLATES, PROGRAMS, WORKOUTS, estMinutes, resolveItem, perfSummary, wowCompare, e1Trend, weightFor, uid, seedExercises, e1rm, roundTo, bump, isDeload, rirFor, plannedSets, suggest, recommend, REC_WEIGHTS, bestE1, hardSetsByMuscle, exerciseSeries, muscleIndex, stalled, toCSV, CSV_COLS, fmtDate, fmtDur, WEEK };
+  const api = { mesoAdherence, deloadEarly, undoEarlyDeload, fbMoves, fbFlat, fbPrefs, FB_MV, FB_MU, moveRating, RATE_GOOD, RATE_POOR, patternOf, guessPattern, PATTERN_LABELS, ISO_PATTERNS, isIso, genCandidates, ANCHORS, LOADS, inferLoad, effW, fromEff, SET_TYPES, isWork, isHard, SEED_V, SEED_ADDED, WARMUP_SCHEMES, warmups, FB_Q, fbComplete, volumeDelta, distributeSets, weeklyCeiling, addRoom, sessionCap, SESSION_MAX, MAX_PRIO, OVERLAP, indirectSets, directTarget, directTargets, effectiveVolume, nextPrio, prioCount, clamp, TYPES, inferType, MUSCLES, VOL, UPPER, LOWER, DAY_ORDER, weeklyTarget, buildSplit, chunkSets, generatePlan, planVolume, missingMuscles, TEMPLATES, PROGRAMS, WORKOUTS, estMinutes, resolveItem, perfSummary, wowCompare, e1Trend, weightFor, uid, seedExercises, e1rm, roundTo, bump, isDeload, rirFor, plannedSets, suggest, recommend, REC_WEIGHTS, bestE1, hardSetsByMuscle, exerciseSeries, muscleIndex, stalled, toCSV, CSV_COLS, fmtDate, fmtDur, WEEK };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.GCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

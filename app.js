@@ -147,6 +147,7 @@
       <div class="g2"><button class="pri" onclick="Shell.backup()">Backup JSON</button><label class="btn">Restore / import<input type="file" accept=".json,application/json" style="display:none" onchange="Shell.restore(this)"></label></div>
       <div class="g3" style="margin-top:8px"><button class="sm" onclick="G.expCSV()">Workouts CSV</button><button class="sm" onclick="M.expDiaryCSV()">Food CSV</button><button class="sm" onclick="M.expBioCSV()">Body CSV</button></div>
       <div class="xs mut" style="margin-top:9px">Backup JSON holds everything. Restore also accepts openGAINS and openMACROS backups: each replaces only its own half, and bodyweight entries are merged.</div></div>`;
+    h += aiCardHTML();
     if (window.Pro) h += Pro.moreHTML();
     const th = Shell.theme();
     h += `<h2>General</h2><div class="card"><div class="xs mut" style="margin-bottom:4px">Appearance</div><div class="seg theme-seg" style="margin-bottom:12px">${[['dark', 'Dark'], ['light', 'Light'], ['auto', 'Match phone']].map(([k, l]) => `<button class="${th === k ? 'on' : ''}" onclick="Shell.setTheme('${k}')">${l}</button>`).join('')}</div>${MACROS.unitsHTML()}<div class="xs dim" style="margin-top:8px">Weights are stored in lb; kg is converted for display.</div><button style="width:100%;margin-top:12px" onclick="Shell.startTour()">Replay tutorial</button></div>`;
@@ -160,6 +161,70 @@
     h += `<div style="height:10px"></div><button class="bad ghost" style="width:100%" onclick="Shell.reset()">Erase all data</button>
       <div class="xs dim" style="text-align:center;margin:16px 0 2px">${extLink(LEGAL.terms, 'Terms')} · ${extLink(LEGAL.privacy, 'Privacy')} · ${extLink(LEGAL.waiver, 'Health waiver')} · ${extLink('https://noahfrain.github.io/openCOACH/support.html', 'Support')}</div><div class="xs dim" style="text-align:center;margin:0 0 2px">Food data: ${extLink('https://www.opennutrition.app', 'OpenNutrition')} (ODbL), USDA FoodData Central, Open Food Facts contributors (ODbL)</div>${Shell.meta.legal && Shell.meta.legal.at ? `<div class="xs dim num" style="text-align:center;margin:0 0 2px">Accepted ${esc(new Date(Shell.meta.legal.at).toLocaleDateString())}</div>` : ''}<div class="xs dim num" style="text-align:center;margin:0 0 6px">openCOACH · build ${BUILD}${window.Native ? '' : ` · <a href="#" onclick="Shell.checkUpdate();return false">Check for update</a>`}</div>`;
     return h;
+  }
+
+  // ---------- AI coach summary ----------
+  /* One text block for any chatbot: how to coach me, then the training and nutrition exports from
+     each module. Nothing leaves the phone unless the user copies or shares it. */
+  const AI_PROMPT = `You are my hypertrophy and nutrition coach. Below is an export from my tracking app, openCOACH: mesocycles with weekly sets per muscle (Priority / Normal / Maintain), double progression inside each rep range, RIR dropping 1 per week, per-workout feedback (pump, joint pain, soreness, workload), and adaptive calorie targets from my weight trend and intake.
+
+Please:
+1. ADHERENCE: compare what I planned with what I actually did, for training and for food. Tell me whether the setup itself is making it hard to stick to: days per week or which weekdays, session length vs. the time I actually spend, total sets, exercise choice, calorie or protein targets, number of meals. Point to the numbers that show it.
+2. TRAINING CHANGES: as a coach, give concrete modifications: sets per muscle, split or days per week, exercise swaps (start with anything marked stalled or poor fit, and keep what works for me), rep ranges, session length, deload timing. Write them so I can type them into the app: per day, exercise, sets x rep range.
+3. NUTRITION CHANGES, only if my intake adherence or weight trend calls for it.
+4. Rank everything: the 3 changes with the biggest payoff first. Keep it short. If something important is missing, ask me before guessing.`;
+  function aiText() {
+    const tr = GAINS.aiSummary(), nu = MACROS.aiSummary();
+    if (!tr && !nu) return '';
+    return [AI_PROMPT, '', `--- openCOACH export, ${MC.dateKey()}, weights in ${Shell.unit()} ---`, '', tr || '## TRAINING\nNo mesocycle or workouts logged yet.', '', nu || '## NUTRITION\nNo goal or food logged yet.'].join('\n');
+  }
+  function aiCardHTML() {
+    const ok = !!(GAINS.hasData() || MACROS.hasData());
+    return `<div class="card"><div class="row" style="align-items:flex-start"><div class="sp"><b>AI coach summary</b><div class="xs mut" style="margin-top:3px">Copy your current program, diet setup and how well you've stuck to them, with coaching instructions, then paste into ChatGPT, Claude or Gemini.</div></div><button class="sm ghost" onclick="Shell.aiHelp()">How to use</button></div>
+      <div class="g2" style="margin-top:12px"><button class="pri" ${ok ? '' : 'disabled'} onclick="Shell.aiCopy()">Copy summary</button><button ${ok ? '' : 'disabled'} onclick="Shell.aiPreview()">Preview</button></div>
+      ${ok ? '' : '<div class="xs dim" style="margin-top:8px">Log a few workouts or food days first.</div>'}
+      <div class="xs dim" style="margin-top:9px">Nothing is sent anywhere by the app. The text only leaves your phone if you paste or share it.</div></div>`;
+  }
+  async function copyText(t) {
+    try { await navigator.clipboard.writeText(t); return true; } catch (e) { }
+    try { // older WebViews: select a hidden textarea
+      const ta = document.createElement('textarea'); ta.value = t; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+      document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, t.length); const ok = document.execCommand('copy'); ta.remove(); return ok;
+    } catch (e) { return false; }
+  }
+  Shell.aiCopy = async () => {
+    const t = aiText(); if (!t) { toast('Nothing to summarize yet'); return; }
+    if (await copyText(t)) toast('Copied. Paste it into your AI chat');
+    else { ui.modal = { type: 'ai', view: 'preview' }; render(); toast('Copy blocked: select the text and copy it'); }
+  };
+  Shell.aiShare = () => {
+    const t = aiText(); if (!t) return;
+    if (navigator.share) navigator.share({ text: t, title: 'openCOACH summary' }).catch(() => { });
+    else Shell.aiCopy();
+  };
+  Shell.aiPreview = () => { ui.modal = { type: 'ai', view: 'preview' }; render(); };
+  Shell.aiHelp = () => { ui.modal = { type: 'ai', view: 'help' }; render(); };
+  Shell.aiClose = () => { ui.modal = null; render(); };
+  function aiModal() {
+    const q = ui.modal, close = `<button class="ico ghost" aria-label="Close" onclick="Shell.aiClose()">✕</button>`;
+    if (q.view === 'help') {
+      const step = (n, t, d) => `<div class="row" style="align-items:flex-start;gap:12px;padding:10px 0;border-top:1px solid var(--line)"><span class="chip sel num" style="min-width:28px;text-align:center">${n}</span><div class="sp"><b class="sm">${t}</b><div class="xs mut" style="margin-top:3px">${d}</div></div></div>`;
+      return `<div class="modal" onclick="if(event.target===this)Shell.aiClose()"><div class="sheet"><div class="row" style="margin-bottom:6px"><h1 class="sp" style="font-size:20px;margin:0">Using the AI coach summary</h1>${close}</div>
+        <div class="sm mut" style="margin-bottom:8px">Get a second opinion on your setup from the AI you already use. Works best after 2 or more weeks of logging.</div>
+        ${step(1, 'Copy', 'Tap <b>Copy summary</b>. It holds your current mesocycle (days, exercises, sets, rep ranges, priorities), your nutrition goal and targets, how much of the plan you actually did, your feedback, which lifts work for you and which stalled, and the last 28 days of food and weight.')}
+        ${step(2, 'Paste', 'Open ChatGPT, Claude or Gemini, start a new chat and paste. The coaching instructions are already at the top, so you don’t need to type a question.')}
+        ${step(3, 'Read the adherence part first', 'If it says the plan doesn’t fit your week (sessions running long, one day always skipped, weekend calories way off), fix that before adding volume.')}
+        ${step(4, 'Push back and follow up', 'Ask "why?", tell it your schedule or equipment, or ask for a 4-day version. It only knows what is in the summary.')}
+        ${step(5, 'Apply in the app', 'Training: Train → Mesocycle → <b>Edit plan</b> to change sets, rep ranges or exercises (the swap button), or build a new block. Food: Food → Plan &amp; Coach to change targets.')}
+        ${step(6, 'Repeat every block', 'Copy a fresh summary at the end of each mesocycle or after a weekly check-in, and compare.')}
+        <div class="xs dim" style="margin-top:10px">AI suggestions are not medical advice and can be wrong. The summary includes training and diet data; only paste it into services you trust.</div>
+        <button class="pri" style="width:100%;margin-top:12px" onclick="Shell.aiClose();Shell.aiCopy()">Copy summary</button></div></div>`;
+    }
+    const t = aiText();
+    return `<div class="modal" onclick="if(event.target===this)Shell.aiClose()"><div class="sheet"><div class="row" style="margin-bottom:8px"><h1 class="sp" style="font-size:20px;margin:0">Summary preview</h1>${close}</div>
+      <textarea readonly rows="16" style="font-size:12px;line-height:1.4;font-family:ui-monospace,Menlo,monospace" onfocus="this.select()">${esc(t)}</textarea>
+      <div class="xs dim num" style="margin-top:6px">${t.length.toLocaleString()} characters</div>
+      <div class="g2" style="margin-top:10px"><button class="pri" onclick="Shell.aiCopy()">Copy</button><button onclick="Shell.aiShare()">Share…</button></div></div></div>`;
   }
 
   // ---------- backup / import ----------
@@ -278,12 +343,13 @@
       tab: 'more', icon: TI('<ellipse cx="12" cy="6" rx="7.5" ry="3"/><path d="M4.5 6v12c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3V6"/><path d="M4.5 12c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3"/>'),
       title: 'Your data lives on this phone',
       body: 'No account needed. Back up from <b>More</b> so a reset or a new phone doesn’t cost you your history.',
-      points: ['<b>Backup JSON</b> restores everything; CSVs are for spreadsheets', 'Coming from openGAINS or openMACROS? <b>Restore / import</b> takes their backups', 'Replay this tour anytime from More'],
+      points: ['<b>Backup JSON</b> restores everything; CSVs are for spreadsheets', 'Coming from openGAINS or openMACROS? <b>Restore / import</b> takes their backups', '<b>AI coach summary</b> copies your plan and adherence for ChatGPT, Claude or Gemini', 'Replay this tour anytime from More'],
     });
     return steps;
   }
   function showStep(st) { ui.tab = st.tab; ui.morePage = null; if (st.sub) modOf(st.tab).tab = st.sub; }
   function shellModal() {
+    if (ui.modal.type === 'ai') return aiModal();
     if (ui.modal.type !== 'tour') return '';
     const steps = tourSteps(), i = MC.clamp(ui.modal.i || 0, 0, steps.length - 1), st = steps[i], last = i === steps.length - 1;
     const cta = last ? (!MACROS.hasGoal() ? 'Set my nutrition goal' : !GAINS.hasActiveMeso() ? 'Build my first block' : 'Get started') : (st.next || 'Next');

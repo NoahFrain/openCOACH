@@ -10,7 +10,7 @@ Training, nutrition and bodyweight in one offline-first web app for iPhone and A
 | **Train** | Workout · Mesocycle · Progress. The sub-nav hides mid-workout and inside the mesocycle wizard |
 | **Food** | Log · Planner · Plan & Coach |
 | **Body** | Weigh-ins, trend weight, body composition, adaptive expenditure, intake history |
-| **More** | Backup / restore, CSV exports, appearance, units, Nutrition (sex, meals), training settings, Libraries (exercise library, food library, Templates and workout history, each on its own page), replay tutorial, erase all |
+| **More** | Backup / restore, CSV exports, AI coach summary, appearance, units, Nutrition (sex, meals), training settings, Libraries (exercise library, food library, Templates and workout history, each on its own page), replay tutorial, erase all |
 
 ## Store apps (iOS / Android)
 
@@ -327,6 +327,10 @@ Filterable by priority tier (Priority → Normal → Maintain → All; opens on 
   - Charts: scale vs. trend weight, adaptive expenditure, 14-day intake vs. target.
   - Measurements history, plus a US Navy body-fat estimator from tape measurements.
 
+## AI coach summary (More)
+
+A separate card on More. **Copy summary** puts one text block on the clipboard (Preview shows it, with Share): coaching instructions for the AI, then the training export (`GAINS.aiSummary`: current block as set up, weekly sets vs. target, planned vs. done per week and per training day with session length vs. planned, skipped movements, feedback counts per muscle, movement ratings, e1RM by lift, previous block's adherence while the current one is young) and the nutrition export (`MACROS.aiSummary`: goal and targets, meals, last 28 days of intake vs. target with hit rates and weekday/weekend split, weight trend vs. pace, adaptive expenditure). The instructions ask the AI to judge whether the setup itself is hurting adherence and to suggest coach-style training changes in a form you can type into the app. *How to use* walks through copy → paste → follow up → apply. Nothing is sent by the app. `mesoAdherence` (gains-core) and `intakeAdherence` (macros-core) are pure and tested.
+
 ## Backup and export
 
 - **Backup JSON** (More): everything, in one file.
@@ -374,6 +378,7 @@ Static files: upload the folder to any HTTPS host (e.g. GitHub Pages), open it i
 - **No hard caps in setup:** more than 3 Priority muscles and more than 5 groups per Freestyle day are allowed, with warnings.
 - **Freestyle honours every pick:** a muscle trains on every day you chose; fewer sets than days = one set each day.
 - **Split feedback:** pump and joint pain per movement, soreness and workload per muscle.
+- **AI coach summary** on More: copy your program, diet setup and adherence with coaching instructions for ChatGPT, Claude or Gemini; built-in how-to.
 - **Personal movement ratings** from pump, joint pain and progression; the builder prefers lifts that work for you and swaps stalled ones for an alternate.
 
 ### v1.14 — 2026-12-04
