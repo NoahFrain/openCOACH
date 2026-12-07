@@ -835,7 +835,23 @@ Protein Bar (Standard)|Snacks|1 bar (60g)|60|333|33.3|36.7|11.7|13.3|333|200|150
     return { kind: "text", text: s };
   }
 
+  /** Intake adherence over a run of days. days: [{dk, kcal, p, tK, tP, logged}] (t* = that day's targets).
+   * Only logged days count toward averages and hit rates; weekend = Fri/Sat/Sun intake vs Mon-Thu.
+   * -> {n, logged, avgK, avgTK, avgP, avgTP, kHit, pHit, over, under, wkdK, wkeK} or null with nothing logged */
+  function intakeAdherence(days) {
+    const L = (days || []).filter(d => d.logged && d.kcal > 0);
+    if (!L.length) return null;
+    const avg = (a, k) => a.length ? Math.round(a.reduce((x, d) => x + (+d[k] || 0), 0) / a.length) : null;
+    const tk = L.filter(d => d.tK > 0), tp = L.filter(d => d.tP > 0);
+    const dow = (dk) => new Date(dk + 'T12:00:00').getDay(), wke = L.filter(d => [0, 5, 6].includes(dow(d.dk))), wkd = L.filter(d => ![0, 5, 6].includes(dow(d.dk)));
+    return { n: days.length, logged: L.length, avgK: avg(L, 'kcal'), avgTK: avg(tk, 'tK'), avgP: avg(L, 'p'), avgTP: avg(tp, 'tP'),
+      kHit: tk.length ? tk.filter(d => Math.abs(d.kcal / d.tK - 1) <= 0.10).length / tk.length : null,
+      pHit: tp.length ? tp.filter(d => d.p >= d.tP * 0.9).length / tp.length : null,
+      over: tk.filter(d => d.kcal > d.tK * 1.10).length, under: tk.filter(d => d.kcal < d.tK * 0.90).length,
+      wkdK: avg(wkd, 'kcal'), wkeK: avg(wke, 'kcal') };
+  }
   const api = {
+    intakeAdherence,
     MEALS, CATS, ACTIVITY, SPLITS, PROT_TIERS, MICRO_TARGETS, microTargets, NKEYS,
     uid, clamp, round0, round1, dateKey, parseDateKey, addDays, daysBetween,
     LB_PER_KG, CM_PER_IN, toLb, fromLb, toIn, fromIn,

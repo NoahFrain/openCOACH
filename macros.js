@@ -1940,7 +1940,57 @@
   }
 
   /** Module interface used by the shell */
+  /** Plain-text nutrition export for the AI coach card: goal and targets as set up, last 28 days of
+   * intake vs target, weight trend vs goal pace, adaptive expenditure. '' with nothing logged or set. */
+  function aiSummary() {
+    const u = S.settings.unit === 'kg' ? 'kg' : 'lb', W = (lb) => u === 'kg' ? C.round1(lb / C.LB_PER_KG) : C.round1(lb), L = [];
+    const today = C.dateKey(), days = Array.from({ length: 28 }, (_, i) => C.addDays(today, -28 + i));
+    if (!S.goal && !S.plan && !days.some(dk => (S.logs[dk] || []).length) && !S.weights.length) return '';
+    L.push('## NUTRITION');
+    const g = S.goal, p = S.plan;
+    if (g) {
+      const mode = { lose: 'Fat loss', maintain: 'Maintenance', gain: 'Muscle gain', manual: 'Manual targets (no coaching)' }[g.mode] || g.mode;
+      L.push(`Goal: ${mode}${g.targetWeightLb ? `, target weight ${W(g.targetWeightLb)} ${u}` : ''}${g.ratePctWk ? `, pace ${g.ratePctWk}% bodyweight/week` : ''}${g.targetDate ? `, by ${g.targetDate}` : ''}${g.protTier && C.PROT_TIERS[g.protTier] ? `, protein ${C.PROT_TIERS[g.protTier].label}` : ''}${g.split && C.SPLITS[g.split] ? `, ${C.SPLITS[g.split].label} split` : ''}.`);
+    } else L.push('Goal: not set.');
+    if (p) L.push(`Daily targets: ${C.round0(p.kcal)} kcal, ${C.round0(p.p)} g protein, ${C.round0(p.c)} g carbs, ${C.round0(p.f)} g fat${p.fiber ? `, ${C.round0(p.fiber)} g fiber` : ''}.`);
+    if (S.settings.cycle) L.push(`Training/rest-day calories on: training days +${S.settings.cycleShift} kcal (from carbs), rest days give it back.`);
+    const ml = C.mealList(S.settings);
+    L.push(`Meals per day: ${(ml || []).length} (${(ml || []).join(', ')}); planner split by ${({ even: 'even calories', custom: 'calorie %', macro: 'macro %', grams: 'grams' })[S.settings.split && S.settings.split.mode] || 'even calories'}.`);
+    const prof = S.profile || {};
+    L.push(`Me: ${prof.sex || '?'}, ${prof.age || '?'} y, ${prof.heightIn ? Math.floor(prof.heightIn / 12) + "'" + Math.round(prof.heightIn % 12) + '"' : '?'}, activity ${prof.activity || '?'}.`);
+    // intake adherence
+    const rows = days.map(dk => {
+      const t = C.dayTotals(S.logs[dk] || [], FOOD), pl = dayPlan(dk) || {}, meta = S.dayMeta[dk];
+      return { dk, kcal: t.kcal, p: t.p, tK: pl.kcal, tP: pl.p, logged: meta !== 'skip' && (S.logs[dk] || []).length > 0, kind: pl.dayKind };
+    });
+    const ad = C.intakeAdherence(rows), pc = (x) => x == null ? 'n/a' : Math.round(x * 100) + '%';
+    L.push('', '### Last 28 days: intake vs target');
+    if (ad) {
+      L.push(`Days logged: ${ad.logged}/${ad.n}. Average on logged days: ${ad.avgK} kcal (target ${ad.avgTK ?? 'n/a'}), ${ad.avgP} g protein (target ${ad.avgTP ?? 'n/a'}).`);
+      L.push(`Calories within ±10% of target: ${pc(ad.kHit)} of days (${ad.over} over, ${ad.under} under). Protein at 90%+ of target: ${pc(ad.pHit)}.`);
+      if (ad.wkdK != null && ad.wkeK != null) L.push(`Mon-Thu average ${ad.wkdK} kcal vs Fri-Sun ${ad.wkeK} kcal.`);
+      const unl = rows.filter(r => !r.logged).map(r => new Date(r.dk + 'T12:00:00').getDay()), dn = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      const cnt = {}; unl.forEach(d => { cnt[d] = (cnt[d] || 0) + 1; });
+      const worst = Object.entries(cnt).sort((a, b) => b[1] - a[1]).filter(([, n]) => n >= 2).slice(0, 3);
+      if (worst.length) L.push(`Most-missed logging days: ${worst.map(([d, n]) => dn[d] + ' (' + n + ')').join(', ')}.`);
+      L.push('Daily log (date: kcal / protein g; target kcal / protein; T=training R=rest):');
+      rows.forEach(r => L.push(`- ${r.dk}: ${r.logged ? C.round0(r.kcal) + ' / ' + C.round0(r.p) : 'not logged'}${r.tK ? `; ${C.round0(r.tK)} / ${C.round0(r.tP)}` : ''}${r.kind ? (r.kind === 'train' ? ' T' : ' R') : ''}`));
+    } else L.push('Nothing logged.');
+    // weight trend + expenditure
+    const tr = C.trendWeights(S.weights);
+    if (tr.length) {
+      const last = tr[tr.length - 1], ago = tr.filter(x => x.date <= C.addDays(last.date, -28)).slice(-1)[0];
+      L.push('', '### Bodyweight');
+      L.push(`Trend weight ${W(last.trend)} ${u} (${last.date})${ago ? `; 4 weeks earlier ${W(ago.trend)} ${u}, so ${W((last.trend - ago.trend) / 4) > 0 ? '+' : ''}${W((last.trend - ago.trend) / 4)} ${u}/week` : ''}. Weigh-ins in the last 28 days: ${S.weights.filter(w => w.date >= days[0]).length}.`);
+      try {
+        const exp = C.estimateExpenditure(S.profile, S.weights, S.logs, FOOD, coachOpts());
+        L.push(`Adaptive expenditure estimate: ${C.round0(exp.tdee)} kcal/day (confidence ${Math.round((exp.confidence || 0) * 100)}%).`);
+      } catch (e) { }
+    }
+    return L.join('\n');
+  }
   window.MACROS = {
+    aiSummary,
     view(force) { reindex(); if (force) return VIEWS[force](); if (!VIEWS[ui.tab] || ui.tab === 'body') ui.tab = 'log'; return VIEWS[ui.tab](); },
     modal() { reindex(); return ui.modal ? modalHTML() : ''; },
     closeModal() { stopScanner(); ui.modal = null; ui.splitOpen = false; }, // leaving the tab also closes the split editor

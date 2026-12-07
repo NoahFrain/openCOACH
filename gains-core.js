@@ -352,6 +352,25 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
 
   // ---------- mesocycle schedule ----------
   function isDeload(meso, week) { return !!meso.deload && week === meso.weeks; }
+  /** Pull the deload forward to week `wk` (this week or a later one). The block is shortened so the
+   * deload is its last week; the planned length is kept in `planWeeks` so it can be undone.
+   * Mutates meso; returns false if wk is out of range. */
+  function deloadEarly(meso, wk) {
+    if (!meso || !(wk >= 1) || wk < (meso.week || 1)) return false;
+    const plan = meso.planWeeks || meso.weeks;
+    if (wk >= plan && meso.deload) return false;                 // that's already the scheduled deload
+    if (!meso.planWeeks) meso.planWeeks = meso.weeks;
+    meso.planDeload = meso.planDeload ?? !!meso.deload;
+    meso.weeks = wk; meso.deload = true; meso.early = true;
+    return true;
+  }
+  /** Back to the planned length (only while the block hasn't moved past where it would have stopped). */
+  function undoEarlyDeload(meso) {
+    if (!meso || !meso.early) return false;
+    meso.weeks = meso.planWeeks || meso.weeks; meso.deload = meso.planDeload ?? true;
+    delete meso.planWeeks; delete meso.planDeload; delete meso.early;
+    return true;
+  }
   function rirFor(meso, week) {
     if (isDeload(meso, week)) return 4;
     return Math.max(0, (meso.startRIR ?? 3) - (week - 1));
@@ -503,16 +522,41 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
      pump: low|mod|great · sore (since last time): none|early|ontime|still · joint: none|some|high · work: easy|good|hard|over
      -> change to that muscle's sets in that workout next week. */
   const FB_Q = {
-    pump: { label: 'Pump', opts: [['low', 'Low'], ['mod', 'Moderate'], ['great', 'Great']] },
-    sore: { label: 'Soreness since last time', opts: [['none', 'Never sore'], ['early', 'Healed early'], ['ontime', 'Healed on time'], ['still', 'Still sore']] },
-    joint: { label: 'Joint pain', opts: [['none', 'None'], ['some', 'Some'], ['high', 'A lot']] },
-    work: { label: 'Workload', opts: [['easy', 'Easy'], ['good', 'Good'], ['hard', 'Pushed limits'], ['over', 'Too much']] },
+    pump: { label: 'Pump', per: 'mv', opts: [['low', 'Low'], ['mod', 'Moderate'], ['great', 'Great']] },
+    joint: { label: 'Joint pain', per: 'mv', opts: [['none', 'None'], ['some', 'Some'], ['high', 'A lot']] },
+    sore: { label: 'Soreness since last time', per: 'mu', opts: [['none', 'Never sore'], ['early', 'Healed early'], ['ontime', 'Healed on time'], ['still', 'Still sore']] },
+    work: { label: 'Workload', per: 'mu', opts: [['easy', 'Easy'], ['good', 'Good'], ['hard', 'Pushed limits'], ['over', 'Too much']] },
   };
-  const fbComplete = (f) => !!(f && f.pump && f.sore && f.joint && f.work);
+  /* Pump and joint pain are asked per movement (f.mv[exId] = {pump, joint}); soreness and workload
+     per muscle. Older sessions stored all four flat on the muscle; they still read the same. */
+  const FB_MV = ['pump', 'joint'], FB_MU = ['sore', 'work'];
+  const PUMP_S = { low: 0, mod: 1, great: 2 }, JOINT_S = { none: 0, some: 1, high: 2 };
+  /** movement answers for a muscle's feedback: [{exId, pump, joint}] (flat legacy answers -> one entry) */
+  function fbMoves(f) {
+    if (!f) return [];
+    if (f.mv) return Object.entries(f.mv).map(([exId, a]) => ({ exId, pump: a && a.pump, joint: a && a.joint }));
+    return f.pump || f.joint ? [{ exId: null, pump: f.pump, joint: f.joint }] : [];
+  }
+  /** complete when soreness + workload are in and every movement in `exIds` has pump + joint
+   * (without exIds: every movement answered so far, or the flat legacy pair) */
+  function fbComplete(f, exIds) {
+    if (!f || !f.sore || !f.work) return false;
+    if (exIds && exIds.length) return exIds.every(id => f.mv && f.mv[id] && f.mv[id].pump && f.mv[id].joint);
+    const mv = fbMoves(f);
+    return mv.length > 0 && mv.every(a => a.pump && a.joint);
+  }
+  /** one muscle-level answer set: pump = mean over movements (rounded to the nearest level), joint = worst */
+  function fbFlat(f) {
+    const mv = fbMoves(f).filter(a => a.pump && a.joint);
+    if (!mv.length) return { sore: f && f.sore, work: f && f.work };
+    const p = mv.reduce((a, x) => a + PUMP_S[x.pump], 0) / mv.length, j = Math.max(...mv.map(x => JOINT_S[x.joint]));
+    return { pump: p >= 1.5 ? 'great' : p <= 0.5 ? 'low' : 'mod', joint: ['none', 'some', 'high'][j], sore: f.sore, work: f.work };
+  }
   /** -> -1 | 0 | 1 set. Adds only when the muscle is clearly under-stimulated AND fully recovered;
    * anything short of that holds. prio 'M' (maintain) never adds. */
   function volumeDelta(f, prio) {
     if (!fbComplete(f)) return 0;
+    f = fbFlat(f);
     let d;
     if (f.joint === 'high' || f.work === 'over' || f.sore === 'still') d = -1;          // not recovering / hurting: back off
     else if (f.joint === 'some' || f.sore === 'ontime') d = 0;                          // at the edge of recovery: hold
@@ -520,6 +564,15 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
     else if (f.pump === 'low' || f.work === 'easy') d = 1;                              // under-dosed and recovered early
     else d = 0;                                                                          // moderate pump, good workload: working
     return prio === 'M' ? Math.min(0, d) : d;
+  }
+  /** per-item tie-breaks for distributeSets from movement answers: adds favour the best pump,
+   * cuts come off the movement with joint pain first. items: [{exId}] */
+  function fbPrefs(f, items) {
+    const mv = (f && f.mv) || {};
+    return {
+      add: items.map(it => { const a = mv[it.exId]; return a && a.pump ? PUMP_S[a.pump] - (JOINT_S[a.joint] || 0) : 0; }),
+      cut: items.map(it => { const a = mv[it.exId]; return a && a.joint ? JOINT_S[a.joint] : 0; }),
+    };
   }
   /** Weekly ceiling of direct sets a muscle can grow to through feedback. */
   function weeklyCeiling(muscle, prio) {
@@ -537,17 +590,20 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
   }
   /** Spread a set change across a muscle's plan items in one workout. Adds go to the item with the
    * fewest sets (up to `cap` total), cuts come off the item with the most (never below 1).
+   * pref (optional, from fbPrefs): adds break ties toward the higher `add` score; cuts go first to the
+   * item with the highest `cut` score (joint pain), then the most sets.
    * Mutates items; returns [{i, from, to}]. */
-  function distributeSets(items, delta, cap) {
+  function distributeSets(items, delta, cap, pref) {
+    const ad = (pref && pref.add) || [], cu = (pref && pref.cut) || [];
     const ch = {}; let total = items.reduce((a, it) => a + (+it.sets || 0), 0);
     const note = (i, from) => { if (!(i in ch)) ch[i] = from; };
     for (let k = 0; k < Math.abs(delta); k++) {
       if (delta > 0) {
         if (cap && total >= cap) break;
-        let bi = -1; items.forEach((it, i) => { if (bi < 0 || it.sets < items[bi].sets) bi = i; });
+        let bi = -1; items.forEach((it, i) => { if (bi < 0 || it.sets < items[bi].sets || (it.sets === items[bi].sets && (ad[i] || 0) > (ad[bi] || 0))) bi = i; });
         if (bi < 0) break; note(bi, items[bi].sets); items[bi].sets++; total++;
       } else {
-        let bi = -1; items.forEach((it, i) => { if (it.sets > 1 && (bi < 0 || it.sets > items[bi].sets)) bi = i; });
+        let bi = -1; items.forEach((it, i) => { if (it.sets > 1 && (bi < 0 || (cu[i] || 0) > (cu[bi] || 0) || ((cu[i] || 0) === (cu[bi] || 0) && it.sets > items[bi].sets))) bi = i; });
         if (bi < 0) break; note(bi, items[bi].sets); items[bi].sets--; total--;
       }
     }
@@ -587,7 +643,7 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
     'Forearms': [['Back', 0.25], ['Biceps', 0.25, 'all']],   // curls do load the forearms: every biceps set counts
     'Glutes': [['Quads', 0.5], ['Hamstrings', 0.5]],
   };
-  const MAX_PRIO = 3;                 // Priority muscles per mesocycle
+  const MAX_PRIO = 3;                 // recommended Priority muscles per mesocycle (more is allowed, with a warning)
   const SESSION_MAX = 30;             // feedback never grows a session past this many working sets
   // minimum share of the effective target kept as direct work, so a Priority muscle still gets its own lifts
   const DIRECT_FLOOR = { P: 0.4, N: 0, M: 0 };
@@ -631,12 +687,10 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
     }
     return out;
   }
-  /** next priority when the chip is tapped (N -> P -> M -> N); Priority is skipped once MAX_PRIO are taken */
+  /** next priority when the chip is tapped (N -> P -> M -> N). No hard limit: past MAX_PRIO the UI warns. */
   function nextPrio(prio, muscle) {
     const c = (prio && prio[muscle]) || 'N';
-    if (c !== 'N') return c === 'P' ? 'M' : 'N';
-    const used = Object.entries(prio || {}).filter(([k, v]) => v === 'P' && k !== muscle).length;
-    return used >= MAX_PRIO ? 'M' : 'P';
+    return c === 'N' ? 'P' : c === 'P' ? 'M' : 'N';
   }
   const prioCount = (prio) => Object.values(prio || {}).filter(v => v === 'P').length;
 
@@ -683,7 +737,8 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
       if (!present.has(mu)) continue;
       const idxs = dayMuscles.map((a, i) => a.indexOf(mu) >= 0 ? i : -1).filter(i => i >= 0);
       const comp = {}; for (const k in planned) comp[k] = planned[k] * (share && share[k] != null ? share[k] : 1);
-      const wk = directTarget(mu, P(mu), planned, comp); if (!idxs.length || wk <= 0) continue;
+      const picked = type === 'freestyle';                       // you chose these days: train it on every one
+      const wk = directTarget(mu, P(mu), planned, comp); if (!idxs.length || (wk <= 0 && !picked)) continue;
       const v = { freq: 3, ...VOL[mu], cap: sessionCap(mu, P(mu)) };
       let f = Math.max(1, Math.ceil(wk / 6));                  // ~6 sets a session, so a muscle lands on fewer days
       // anchors (chest/back up top, quads/hams below) go on every eligible day they can recover from, so no
@@ -691,7 +746,9 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
       if (ANCHORS.has(mu)) f = Math.max(f, Math.min(idxs.length, v.freq, Math.floor(wk / 2)));
       f = Math.min(f, v.freq, idxs.length);                    // respect recovery + days available
       f = Math.min(idxs.length, Math.max(f, Math.ceil(wk / v.cap))); // spread out rather than exceed cap
-      const total = Math.min(wk, v.cap * f);                   // per-session cap wins over weekly target
+      if (picked) f = idxs.length;
+      // per-session cap wins over the weekly target; fewer sets than days = one set on each day
+      const total = Math.max(f, Math.min(wk, v.cap * f));
       planned[mu] = total; plan.push({ mu, idxs, f, total });
     }
     // 2) place the biggest blocks first, each on the lightest days, so sessions come out even
@@ -808,14 +865,15 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
   function lexLess(a, b) { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false; }
   /** pick k distinct lifts for one muscle on one day: new pattern today first, then patterns this
    * muscle hasn't had this week, then lifts it hasn't had, then preferred / library order */
-  function pickLifts(cands, k, dayPat, weekPat, weekEx, mu) {
+  function pickLifts(cands, k, dayPat, weekPat, weekEx, mu, bad) {
     const picked = [], lead = LEAD_COMPOUND.has(mu) && cands.some(e => !isIso(e)), dk = (p) => mu + '|' + p;
     for (let s = 0; s < k; s++) {
       let best = null, bestKey = null;
       cands.forEach((e, i) => {
         if (picked.includes(e)) return;
         const p = patternOf(e);
-        const key = [dayPat.has(dk(p)) ? 1 : 0, lead && !picked.length && isIso(e) ? 1 : 0, weekPat[p] || 0, weekEx[e.id] || 0, i];
+        // a movement that rates poorly for you (low pump, joint pain, stalled) only gets in when nothing else fits today
+        const key = [dayPat.has(dk(p)) ? 1 : 0, lead && !picked.length && isIso(e) ? 1 : 0, bad && bad.has(e.id) ? 1 : 0, weekPat[p] || 0, weekEx[e.id] || 0, i];
         if (!bestKey || lexLess(key, bestKey)) { best = e; bestKey = key; }
       });
       if (!best || (bestKey[0] && picked.length)) break;   // ran out of distinct patterns: fewer, bigger slots
@@ -845,25 +903,38 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
     for (const mu in dir) share[mu] = dir[mu] ? (comp[mu] || 0) / dir[mu] : 1;
     return Object.values(share).every(v => v === 1) ? first : generateOnce(o, share);
   }
+  /* Candidate order for one muscle: lifts that rate well for you, then same-pattern alternates for a
+     lift that stalled last block, then last block's lifts, then the library, then poor/stalled ones. */
+  function rankOf(e, o, alt) {
+    const r = o.ratings && o.ratings[e.id], prev = o.prefer && o.prefer.has(e.id);
+    if (r && (r.stall || r.tier === 'poor')) return 4;
+    if (r && r.tier === 'good') return 0;
+    if (alt.has(e.id)) return 1;
+    return prev ? 2 : 3;
+  }
   function generateOnce(o, share) {
     const { names, load } = buildSplit(o.days, o.prio, o.type, o.free, share);
+    const R = o.ratings || {}, bad = new Set(Object.keys(R).filter(id => R[id] && (R[id].stall || R[id].tier === 'poor')));
+    const stalledPrev = o.exercises.filter(e => o.prefer && o.prefer.has(e.id) && R[e.id] && R[e.id].stall);
+    const stallPat = new Set(stalledPrev.map(e => e.muscle + '|' + patternOf(e)));
+    const alt = new Set(o.exercises.filter(e => !bad.has(e.id) && stallPat.has(e.muscle + '|' + patternOf(e))).map(e => e.id));
     const byMuscle = {};
     for (const e of o.exercises) (byMuscle[e.muscle] || (byMuscle[e.muscle] = [])).push(e);
     for (const mu in byMuscle) {
-      byMuscle[mu].sort((a, b) => (o.prefer && o.prefer.has(b.id) ? 1 : 0) - (o.prefer && o.prefer.has(a.id) ? 1 : 0));
+      byMuscle[mu] = byMuscle[mu].map((e, i) => [e, i]).sort((a, b) => rankOf(a[0], o, alt) - rankOf(b[0], o, alt) || a[1] - b[1]).map(x => x[0]);
       byMuscle[mu] = genCandidates(byMuscle[mu], o.prefer);
     }
     const TIER = { P: 0, N: 1, M: 2 }, weekPat = {}, weekEx = {};
     const tier = mu => TIER[(o.prio && o.prio[mu]) || 'N'];
-    return load.map((l, di) => {
+    const days = load.map((l, di) => {
       const dayPat = new Set();
       return {
         id: uid(), name: names[di],
         items: Object.keys(l).sort((a, b) => tier(a) - tier(b) || DAY_ORDER.indexOf(a) - DAY_ORDER.indexOf(b)).flatMap(mu => {
-          const cands = byMuscle[mu] || []; if (!cands.length) return [];
+          const cands = byMuscle[mu] || []; if (!cands.length || !(l[mu] > 0)) return [];
           const wp = weekPat[mu] || (weekPat[mu] = {});
           const want = chunkSets(l[mu], cands.length).length;
-          const lifts = pickLifts(cands, want, dayPat, wp, weekEx, mu);
+          const lifts = pickLifts(cands, want, dayPat, wp, weekEx, mu, bad);
           return chunkSets(l[mu], lifts.length).map((sets, k) => {
             const ex = lifts[k], rg = (o.ranges && o.ranges[ex.id]) || ex;
             return { exId: ex.id, sets, min: rg.min, max: rg.max };
@@ -871,6 +942,42 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
         })
       };
     }).filter(d => d.items.length);
+    // a lift that stalled last block and isn't in the new plan: tag the movement that took its place
+    // (same muscle and pattern first, else any new lift for that muscle) so the builder can show it
+    const used = new Set(days.flatMap(d => d.items.map(it => it.exId))), exById = {};
+    for (const e of o.exercises) exById[e.id] = e;
+    for (const s of stalledPrev) {
+      if (used.has(s.id)) continue;
+      const items = days.flatMap(d => d.items).filter(it => !it.repl && !(o.prefer && o.prefer.has(it.exId)) && exById[it.exId].muscle === s.muscle);
+      const it = items.find(x => patternOf(exById[x.exId]) === patternOf(s)) || items[0];
+      if (it) it.repl = s.id;
+    }
+    return days;
+  }
+
+  // ---------- movement ratings ----------
+  /* Your own rating of a movement, from the pump / joint-pain answers you gave on it and how its
+     estimated 1RM has moved. o: {fb: [{t, pump, joint}], series: [{t, e1}] chronological}.
+     -> {score 0-100, tier 'good'|'ok'|'poor', pump 0-2, joint 0-2, pct %/week, stall, n, s} or null
+     when there's nothing to go on (fewer than 2 ratings and fewer than 3 sessions). */
+  const RATE_GOOD = 62, RATE_POOR = 38;
+  function moveRating(o) {
+    const fb = (o.fb || []).filter(x => x && x.pump).sort((a, b) => b.t - a.t).slice(0, REC_WEIGHTS.length);
+    const ser = (o.series || []).filter(p => p.e1 > 0).slice(-8);
+    if (fb.length < 2 && ser.length < 3) return null;
+    const wavg = (k, map) => { let n = 0, d = 0; fb.forEach((x, i) => { if (x[k] in map) { n += map[x[k]] * REC_WEIGHTS[i]; d += REC_WEIGHTS[i]; } }); return d ? n / d : null; };
+    const pump = fb.length ? wavg('pump', PUMP_S) : null, joint = fb.length ? wavg('joint', JOINT_S) : null;
+    const tr = e1Trend(ser), pct = tr ? tr.pct : null;
+    // not progressing: 4+ sessions and the last 3 never beat the earlier best, or the fitted trend is flat / falling
+    const stall = ser.length >= 4 && (stalled(ser.slice(-6)) || (pct != null && pct <= 0));
+    let score = 50;
+    if (pump != null) score += (pump - 1) * 20;
+    if (joint != null) score -= joint * 15;
+    if (pct != null) score += clamp(pct, -2, 3) * 6;
+    if (stall) score -= 15;
+    score = Math.round(clamp(score, 0, 100));
+    const r2 = (v) => v == null ? null : Math.round(v * 100) / 100;
+    return { score, tier: score >= RATE_GOOD ? 'good' : score <= RATE_POOR ? 'poor' : 'ok', pump: r2(pump), joint: r2(joint), pct, stall, n: fb.length, s: ser.length };
   }
   /** muscle groups not picked on any freestyle day */
   function missingMuscles(free) {
@@ -946,6 +1053,40 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
     return Math.max(...recent.map(p => p.e1)) <= Math.max(...prior.map(p => p.e1)) * 1.0;
   }
 
+  // ---------- adherence (AI coach summary) ----------
+  /* Planned vs done for one mesocycle, from the current plan (feedback may have changed set counts
+     along the way, so planned sets are approximate). sessions: this meso's finished sessions.
+     -> {weeks: [{week, done, planned, sets, plannedSets, partial}], days: [{id, name, done, of, sets, plannedSets,
+        mins, skipped}], sessRate, setRate} — rates over finished weeks only (current week if complete). */
+  function mesoAdherence(meso, sessions, exById) {
+    const mu = (it) => exById[it.exId] && exById[it.exId].muscle;
+    const plannedFor = (d, wk) => d.items.reduce((a, it) => a + plannedSets(it.sets, meso.prio && meso.prio[mu(it)], wk, meso), 0);
+    const hard = (s) => s.items.reduce((a, it) => a + it.sets.filter(x => x.done !== false && isHard(x)).length, 0);
+    const weeks = [], last = Math.max(1, meso.week || 1);
+    for (let wk = 1; wk <= last; wk++) {
+      const ss = sessions.filter(s => s.week === wk), ids = new Set(ss.map(s => s.dayId));
+      const done = meso.days.filter(d => ids.has(d.id)).length;
+      weeks.push({ week: wk, done, planned: meso.days.length, sets: ss.reduce((a, s) => a + hard(s), 0),
+        plannedSets: meso.days.reduce((a, d) => a + plannedFor(d, wk), 0), deload: isDeload(meso, wk), partial: wk === last && done < meso.days.length });
+    }
+    const full = weeks.filter(w => !w.partial);
+    const days = meso.days.map(d => {
+      const ss = sessions.filter(s => s.dayId === d.id && full.some(w => w.week === s.week));
+      const byWk = {}; ss.forEach(s => { (byWk[s.week] = byWk[s.week] || []).push(s); });
+      const one = Object.values(byWk).map(a => a[a.length - 1]);           // a redo counts once: the last one
+      const pids = new Set(d.items.map(it => it.pid).filter(Boolean));
+      const skipped = one.reduce((a, s) => a + [...pids].filter(pid => !s.items.some(it => it.pid === pid)).length, 0);
+      const mins = one.filter(s => s.end > s.start).map(s => (s.end - s.start) / 60000);
+      return { id: d.id, name: d.name, dow: d.dow, done: one.length, of: full.length,
+        sets: one.reduce((a, s) => a + hard(s), 0), plannedSets: one.reduce((a, s) => a + plannedFor(d, s.week), 0),
+        mins: mins.length ? Math.round(mins.reduce((a, b) => a + b, 0) / mins.length) : null, skipped };
+    });
+    const sum = (a, k) => a.reduce((x, w) => x + w[k], 0);
+    return { weeks, days,
+      sessRate: full.length ? sum(full, 'done') / sum(full, 'planned') : null,
+      setRate: full.length && sum(full, 'plannedSets') ? sum(full, 'sets') / sum(full, 'plannedSets') : null };
+  }
+
   // ---------- CSV ----------
   function csvCell(v) { v = String(v ?? ''); return /[",\n\r;]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
   const pad = (n) => String(n).padStart(2, '0');
@@ -983,6 +1124,6 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
     return rows.join('\n') + '\n';
   }
 
-  const api = { patternOf, guessPattern, PATTERN_LABELS, ISO_PATTERNS, isIso, genCandidates, ANCHORS, LOADS, inferLoad, effW, fromEff, SET_TYPES, isWork, isHard, SEED_V, SEED_ADDED, WARMUP_SCHEMES, warmups, FB_Q, fbComplete, volumeDelta, distributeSets, weeklyCeiling, addRoom, sessionCap, SESSION_MAX, MAX_PRIO, OVERLAP, indirectSets, directTarget, directTargets, effectiveVolume, nextPrio, prioCount, clamp, TYPES, inferType, MUSCLES, VOL, UPPER, LOWER, DAY_ORDER, weeklyTarget, buildSplit, chunkSets, generatePlan, planVolume, missingMuscles, TEMPLATES, PROGRAMS, WORKOUTS, estMinutes, resolveItem, perfSummary, wowCompare, e1Trend, weightFor, uid, seedExercises, e1rm, roundTo, bump, isDeload, rirFor, plannedSets, suggest, recommend, REC_WEIGHTS, bestE1, hardSetsByMuscle, exerciseSeries, muscleIndex, stalled, toCSV, CSV_COLS, fmtDate, fmtDur, WEEK };
+  const api = { mesoAdherence, deloadEarly, undoEarlyDeload, fbMoves, fbFlat, fbPrefs, FB_MV, FB_MU, moveRating, RATE_GOOD, RATE_POOR, patternOf, guessPattern, PATTERN_LABELS, ISO_PATTERNS, isIso, genCandidates, ANCHORS, LOADS, inferLoad, effW, fromEff, SET_TYPES, isWork, isHard, SEED_V, SEED_ADDED, WARMUP_SCHEMES, warmups, FB_Q, fbComplete, volumeDelta, distributeSets, weeklyCeiling, addRoom, sessionCap, SESSION_MAX, MAX_PRIO, OVERLAP, indirectSets, directTarget, directTargets, effectiveVolume, nextPrio, prioCount, clamp, TYPES, inferType, MUSCLES, VOL, UPPER, LOWER, DAY_ORDER, weeklyTarget, buildSplit, chunkSets, generatePlan, planVolume, missingMuscles, TEMPLATES, PROGRAMS, WORKOUTS, estMinutes, resolveItem, perfSummary, wowCompare, e1Trend, weightFor, uid, seedExercises, e1rm, roundTo, bump, isDeload, rirFor, plannedSets, suggest, recommend, REC_WEIGHTS, bestE1, hardSetsByMuscle, exerciseSeries, muscleIndex, stalled, toCSV, CSV_COLS, fmtDate, fmtDur, WEEK };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.GCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

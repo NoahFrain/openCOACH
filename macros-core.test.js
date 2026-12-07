@@ -316,3 +316,14 @@ test('mealTargets by macro: each macro spread on its own, calories follow the ma
   assert.strictEqual(C.mealTargets(plan, ['A', 'B'], { A: 75, B: 25 })[0].sp.f, 0.75);
 });
 
+
+test('intakeAdherence: hit rates, over/under, weekday vs weekend', () => {
+  const D = (dk, kcal, p) => ({ dk, kcal, p, tK: 2000, tP: 180, logged: true });
+  // 2026-12-07 is a Monday
+  const r = C.intakeAdherence([D('2026-12-07', 2000, 180), D('2026-12-08', 1950, 150), D('2026-12-12', 2600, 120), { dk: '2026-12-09', logged: false }]);
+  assert.strictEqual(r.logged, 3); assert.strictEqual(r.n, 4);
+  assert.strictEqual(r.kHit, 2 / 3); assert.strictEqual(r.pHit, 1 / 3);
+  assert.strictEqual(r.over, 1); assert.strictEqual(r.under, 0);
+  assert.strictEqual(r.wkeK, 2600); assert.strictEqual(r.wkdK, 1975);
+  assert.strictEqual(C.intakeAdherence([{ dk: '2026-12-07', logged: false }]), null);
+});

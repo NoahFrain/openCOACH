@@ -10,7 +10,7 @@ Training, nutrition and bodyweight in one offline-first web app for iPhone and A
 | **Train** | Workout · Mesocycle · Progress. The sub-nav hides mid-workout and inside the mesocycle wizard |
 | **Food** | Log · Planner · Plan & Coach |
 | **Body** | Weigh-ins, trend weight, body composition, adaptive expenditure, intake history |
-| **More** | Backup / restore, CSV exports, appearance, units, Nutrition (sex, meals), training settings, Libraries (exercise library, food library, Templates and workout history, each on its own page), replay tutorial, erase all |
+| **More** | Backup / restore, CSV exports, AI coach summary, appearance, units, Nutrition (sex, meals), training settings, Libraries (exercise library, food library, Templates and workout history, each on its own page), replay tutorial, erase all |
 
 ## Store apps (iOS / Android)
 
@@ -117,7 +117,7 @@ macros: {
 - **Guided:** four screens.
   1. **Days per week** (1–7).
   2. **Muscle priority:** Priority / Normal / Maintain per muscle, with weekly sets shown live.
-  3. **Split type:** Full Body; Upper/Lower (an odd day goes to upper); or Freestyle (pick muscle groups per day; anything left untrained triggers a prompt).
+  3. **Split type:** Full Body; Upper/Lower (an odd day goes to upper); or Freestyle (pick muscle groups per day, no limit per day: more than 5 shows a warning; anything left untrained triggers a prompt). In Freestyle a muscle trains on **every** day you pick it; if its weekly sets are fewer than those days, each day gets one set.
   4. **Exercises:** the generated plan, fully editable, with a weekly-sets panel flagging any muscle the layout caps. The panel shows **direct** sets vs. the direct target (the same numbers Progress counts); `+n` beside a muscle is its compound credit.
 
 Within a day, priority muscles come first, and a muscle's exercises sit together.
@@ -152,7 +152,7 @@ Because credit depends on which lifts get picked, `generatePlan` runs twice: pas
 | Normal | the productive middle (all-Normal ≈ 78 direct sets/week) |
 | Priority | upper MAV; keeps at least 40% as direct work and +2 on the per-session cap |
 
-- **Priority is limited to 3 muscles.** Tapping a fourth skips to Maintain.
+- **3 Priority muscles recommended, no hard limit.** A fourth or more is allowed; step 2 and the builder show a warning (recovery gets shared, each grows less).
 - A computed direct target of 1 becomes 2 (0 on Maintain); a lone weekly set isn't worth a slot.
 - Each muscle has a per-session cap (5–7 direct sets; ~11 fractional sets/session is where extra sets stop showing a detectable benefit) and a weekly frequency cap.
 - **Balancing:** weekly totals are set first (donors before receivers), then the biggest blocks are placed on the lightest eligible days, preferring the widest spacing. A 3-day all-Normal full body comes out 27 / 26 / 25 sets.
@@ -169,13 +169,13 @@ Sets per muscle per day are split into movements:
 
 Set counts start flat and change only through feedback (below). The deload week halves them.
 
-### Volume feedback (per muscle, per workout)
+### Volume feedback (per workout)
 
-When every working set for a muscle in a workout is checked off, its card asks four questions:
-- **Pump:** low / moderate / great
-- **Soreness since last time:** never sore / healed early / healed on time / still sore
-- **Joint pain:** none / some / a lot
-- **Workload:** easy / good / pushed limits / too much
+When every working set for a muscle in a workout is checked off, its card asks:
+- **Per movement:** **Pump** (low / moderate / great) and **Joint pain** (none / some / a lot). Stored in `fb[muscle].mv[exId]`; they also feed that movement's personal rating.
+- **Per muscle:** **Soreness since last time** (never sore / healed early / healed on time / still sore) and **Workload** (easy / good / pushed limits / too much).
+
+For the set change, movement answers roll up (`fbFlat`): pump is the mean across movements, joint pain the worst. Cuts come off the movement that hurts first; adds go to the fewest-sets movement, ties to the better pump (`fbPrefs`). Older sessions with flat muscle-level answers read the same.
 
 | Answers | Next week, this workout |
 |---|---|
@@ -191,6 +191,16 @@ When every working set for a muscle in a workout is checked off, its card asks f
 - The card previews the exact change ("Lat Pulldown 3 → 4"). It is applied when you tap **Finish workout**, so a discarded workout changes nothing.
 - Hidden in deload weeks; can be skipped per muscle.
 - `volumeDelta`, `addRoom` and `distributeSets` in `gains-core.js` hold the rules.
+
+### Personal movement ratings
+
+Every movement gets a rating from your own data (`moveRating` in `gains-core.js`): recency-weighted pump and joint-pain answers on it, plus its e1RM trend over the last 8 non-deload sessions. **Stalled** = 4+ sessions and the last 3 never beat the earlier best, or a flat/falling trend. Score ≥ 62 is *Works for you*, ≤ 38 *Poor fit*. Tags show in the exercise picker, the builder and the exercise sheet.
+
+The guided builder uses them: well-rated lifts are picked first, poor or stalled ones only when nothing else fits that day, and a lift from last block that stalled is swapped for an alternate (same muscle and pattern first). The builder marks the swap with **Keep** to bring the original back.
+
+### Early deload
+
+Train → *Beat up? Deload early* (or the Mesocycle card): deload this week or next. The block is shortened so the deload is its last week (`deloadEarly`; the planned length stays in `planWeeks`), and *Back to the plan* undoes it.
 
 ### Progression: double progression
 
@@ -317,6 +327,10 @@ Filterable by priority tier (Priority → Normal → Maintain → All; opens on 
   - Charts: scale vs. trend weight, adaptive expenditure, 14-day intake vs. target.
   - Measurements history, plus a US Navy body-fat estimator from tape measurements.
 
+## AI coach summary (More)
+
+A separate card on More. **Copy summary** puts one text block on the clipboard (Preview shows it, with Share): coaching instructions for the AI, then the training export (`GAINS.aiSummary`: current block as set up, weekly sets vs. target, planned vs. done per week and per training day with session length vs. planned, skipped movements, feedback counts per muscle, movement ratings, e1RM by lift, previous block's adherence while the current one is young) and the nutrition export (`MACROS.aiSummary`: goal and targets, meals, last 28 days of intake vs. target with hit rates and weekday/weekend split, weight trend vs. pace, adaptive expenditure). The instructions ask the AI to judge whether the setup itself is hurting adherence and to suggest coach-style training changes in a form you can type into the app. *How to use* walks through copy → paste → follow up → apply. Nothing is sent by the app. `mesoAdherence` (gains-core) and `intakeAdherence` (macros-core) are pure and tested.
+
 ## Backup and export
 
 - **Backup JSON** (More): everything, in one file.
@@ -358,6 +372,14 @@ node --test macros-core.test.js
 Static files: upload the folder to any HTTPS host (e.g. GitHub Pages), open it in Safari or Chrome, and add it to the home screen. Bump `V` in `sw.js` and `BUILD` in `app.js` on each release.
 
 ## Changelog
+
+### v1.15 — 2026-12-07
+- **Early deload:** pull the deload into this week or next; undo any time before the block ends.
+- **No hard caps in setup:** more than 3 Priority muscles and more than 5 groups per Freestyle day are allowed, with warnings.
+- **Freestyle honours every pick:** a muscle trains on every day you chose; fewer sets than days = one set each day.
+- **Split feedback:** pump and joint pain per movement, soreness and workload per muscle.
+- **AI coach summary** on More: copy your program, diet setup and adherence with coaching instructions for ChatGPT, Claude or Gemini; built-in how-to.
+- **Personal movement ratings** from pump, joint pain and progression; the builder prefers lifts that work for you and swaps stalled ones for an alternate.
 
 ### v1.14 — 2026-12-04
 - **Exercise library: 144 movements** (was 69). New chest, back, delt, arm, leg, glute, calf and ab variations; existing libraries get them merged once (seed v3), skipping any name or id already there. Pendulum and belt squats count as machine squats.
