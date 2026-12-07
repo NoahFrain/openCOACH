@@ -331,6 +331,10 @@ Filterable by priority tier (Priority → Normal → Maintain → All; opens on 
 
 A separate card on More. **Copy summary** puts one text block on the clipboard (Preview shows it, with Share): coaching instructions for the AI, then the training export (`GAINS.aiSummary`: current block as set up, weekly sets vs. target, planned vs. done per week and per training day with session length vs. planned, skipped movements, feedback counts per muscle, movement ratings, e1RM by lift, previous block's adherence while the current one is young) and the nutrition export (`MACROS.aiSummary`: goal and targets, meals, last 28 days of intake vs. target with hit rates and weekday/weekend split, weight trend vs. pace, adaptive expenditure). The instructions ask the AI to judge whether the setup itself is hurting adherence and to suggest coach-style training changes in a form you can type into the app. *How to use* walks through copy → paste → follow up → apply. Nothing is sent by the app. `mesoAdherence` (gains-core) and `intakeAdherence` (macros-core) are pure and tested.
 
+### Import a program from the AI
+
+The summary tells the AI to end any program it recommends with a ```` ```opencoach ```` JSON block (name, weeks, deload, prio, days with `ex` / `sets` / `reps` and optional `dow`, optional `nutrition`) and lists your exercise library so it uses exact names. **Import program from AI** on the card: paste the reply → `extractProgramBlock` finds and parses the block (forgiving of curly quotes, trailing commas, surrounding text) → `parseProgram` validates and clamps it (3-8 weeks, 1-10 sets, rep ranges; a single rep target becomes a ±2 range) and `matchExercise` maps names onto the library (exact, then common gym aliases, then token overlap with equipment required to agree). The review sheet lists exercises it couldn't match (Pick from the library or create one, or Drop), loose matches (Change) and warnings. It then opens in the normal builder, either as a **new mesocycle** or **applied to the current block** (days mapped by position, same exercise on the same day keeps its history). Nutrition targets, if included, open the manual-targets screen prefilled. Nothing is saved until you save in the builder or the targets screen.
+
 ## Backup and export
 
 - **Backup JSON** (More): everything, in one file.
@@ -372,6 +376,9 @@ node --test macros-core.test.js
 Static files: upload the folder to any HTTPS host (e.g. GitHub Pages), open it in Safari or Chrome, and add it to the home screen. Bump `V` in `sw.js` and `BUILD` in `app.js` on each release.
 
 ## Changelog
+
+### v1.16 — 2026-12-07
+- **Import program from AI:** the AI coach summary now asks for an `opencoach` program block and lists your library; paste the reply back to review it, fix unmatched exercises, and open it in the builder as a new block or onto the current one. Suggested nutrition targets prefill the manual targets screen.
 
 ### v1.15 — 2026-12-07
 - **Early deload:** pull the deload into this week or next; undo any time before the block ends.

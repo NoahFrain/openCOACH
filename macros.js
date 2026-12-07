@@ -822,6 +822,7 @@
     if (w.step === 'manual') {
       const t = w.man;
       return head('Your targets', 'Daily', w.direct ? 'cancel' : 'mode')
+        + (w.fromAI ? `<div class="card notice sm" style="padding:10px 13px">Filled in from your AI coach. Check them, then save. Manual targets stay fixed: weekly check-ins stop adjusting calories until you switch back to a goal.</div>` : '')
         + (w.first ? `<div class="card">${sexHTML(w.sex, "M.wizF('sex',this.value)")}</div>` : '')
         + `<div class="card">
           <label class="xs mut">Calories (kcal)<input id="mt_k" type="number" inputmode="numeric" value="${t.kcal}" oninput="M.manF('kcal',this.value)"></label>
@@ -1991,6 +1992,13 @@
   }
   window.MACROS = {
     aiSummary,
+    /** AI-suggested targets -> the manual-targets screen, prefilled, for the user to confirm */
+    proposeTargets(t) {
+      if (!t) return;
+      const man = manFrom({ kcal: t.kcal, p: t.p, c: t.c != null ? t.c : undefined, f: t.f != null ? t.f : undefined, fiber: t.fiber || (S.plan && S.plan.fiber) });
+      if (t.c == null) man.c = r0(Math.max(0, (man.kcal - man.p * 4 - man.f * 9) / 4));
+      M.startManual(); ui.wiz.man = man; ui.wiz.fromAI = true; render(); window.scrollTo(0, 0);
+    },
     view(force) { reindex(); if (force) return VIEWS[force](); if (!VIEWS[ui.tab] || ui.tab === 'body') ui.tab = 'log'; return VIEWS[ui.tab](); },
     modal() { reindex(); return ui.modal ? modalHTML() : ''; },
     closeModal() { stopScanner(); ui.modal = null; ui.splitOpen = false; }, // leaving the tab also closes the split editor
