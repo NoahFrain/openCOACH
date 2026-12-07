@@ -1087,6 +1087,105 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
       setRate: full.length && sum(full, 'plannedSets') ? sum(full, 'sets') / sum(full, 'plannedSets') : null };
   }
 
+  // ---------- AI program import ----------
+  /* The AI coach summary asks the AI to end with a ```opencoach JSON block. These read it back:
+     extractProgramBlock finds and parses it (forgiving of curly quotes, trailing commas, stray text),
+     matchExercise maps a free-text name onto the library, parseProgram validates and clamps the rest. */
+  function extractProgramBlock(text) {
+    const t = String(text || '').replace(/[“”„″]/g, '"').replace(/[‘’′]/g, "'").replace(/ /g, ' ');
+    const cands = [];
+    const fence = /```[ \t]*([\w-]*)[^\n]*\n([\s\S]*?)```/g; let mm;
+    while ((mm = fence.exec(t))) cands.push({ tag: mm[1].toLowerCase(), body: mm[2] });
+    cands.sort((a, b) => (b.tag === 'opencoach') - (a.tag === 'opencoach'));
+    const i = t.indexOf('{'), j = t.lastIndexOf('}');
+    if (i >= 0 && j > i) cands.push({ tag: '', body: t.slice(i, j + 1) });
+    let lastErr = null;
+    for (const c of cands) {
+      if (!/"days"\s*:/.test(c.body)) continue;
+      const b = c.body.slice(c.body.indexOf('{'), c.body.lastIndexOf('}') + 1).replace(/,(\s*[}\]])/g, '$1');
+      try { const o = JSON.parse(b); if (o && Array.isArray(o.days)) return { obj: o }; lastErr = 'no "days" list'; }
+      catch (e) { lastErr = e.message; }
+    }
+    return { error: lastErr ? 'The program block isn\'t valid JSON (' + lastErr + ').' : 'No program block found. Ask the AI to end its answer with the ```opencoach block.' };
+  }
+  const EQUIP = ['barbell', 'dumbbell', 'cable', 'machine', 'smith', 'ez', 'band', 'kettlebell', 'bodyweight'];
+  const SYN = { db: 'dumbbell', dbs: 'dumbbell', dumbbells: 'dumbbell', bb: 'barbell', kb: 'kettlebell', ohp: 'overhead press', rdl: 'romanian deadlift', sldl: 'stiff leg deadlift',
+    pulldowns: 'pulldown', 'pull-down': 'pulldown', 'pull-up': 'pull up', pullup: 'pull up', pullups: 'pull up', chinup: 'chin up', 'chin-up': 'chin up', curls: 'curl', raises: 'raise', rows: 'row',
+    presses: 'press', flyes: 'fly', flys: 'fly', flies: 'fly', extensions: 'extension', 'tricep': 'triceps', bicep: 'bicep', biceps: 'bicep', lats: 'lat', pushdowns: 'pushdown', 'push-down': 'pushdown', squats: 'squat', lunges: 'lunge', machines: 'machine', cables: 'cable', 'e-z': 'ez', ups: 'up', pulls: 'pull', crushers: 'skullcrusher', crusher: 'skullcrusher', skull: '', skullcrushers: 'skullcrusher', weighted: '', flat: '', 't-bar': 't bar', tbar: 't bar', delt: '', delts: '', rear: 'reverse', chest_supported: '', grip: 'grip', ezbar: 'ez' };
+  /* common gym names that share no words with the library entry */
+  const ALIAS = { 'pec deck': 'Chest Fly (Machine)', 'pec fly': 'Chest Fly (Machine)', 'ez bar curl': 'Bicep Curl (Barbell)', 'ez curl': 'Bicep Curl (Barbell)', 'back squat': 'Squat (Barbell)',
+    'flat bench': 'Bench Press (Barbell)', 'bench': 'Bench Press (Barbell)', 'rear delt fly': 'Reverse Fly (Dumbbell)', 'cable rear delt fly': 'Reverse Fly (Cable)', 'reverse pec deck': 'Reverse Fly (Machine)', 'rear delt machine': 'Reverse Fly (Machine)' };
+  function nameTokens(s) {
+    const w = String(s || '').toLowerCase().replace(/&/g, ' and ').replace(/[()\[\],./]/g, ' ').replace(/(\w)-(\w)/g, '$1 $2').split(/\s+/).filter(Boolean)
+      .map(x => x in SYN ? SYN[x] : x).join(' ').split(/\s+/).filter(x => x && !['the', 'a', 'with', 'on', 'and', 'of'].includes(x));
+    return w;
+  }
+  /** -> {ex, exact, score} | null. Exact name (case-insensitive) first; otherwise token overlap, with any
+   * equipment named on both sides required to agree, and an optional muscle hint as a filter/tie-break. */
+  function matchExercise(name, exercises, muscle) {
+    const n = String(name || '').trim().toLowerCase(); if (!n) return null;
+    const ex = exercises.find(e => e.name.toLowerCase() === n); if (ex) return { ex, exact: true, score: 1 };
+    const key = nameTokens(name).join(' '), al = ALIAS[key] && exercises.find(e => e.name === ALIAS[key]);
+    if (al) return { ex: al, exact: false, score: 0.9 };
+    const tq = nameTokens(name), q = new Set(tq), eq = tq.filter(x => EQUIP.includes(x));
+    let best = null;
+    for (const e of exercises) {
+      const te = nameTokens(e.name), es = new Set(te), ee = te.filter(x => EQUIP.includes(x));
+      if (eq.length && ee.length && !eq.some(x => ee.includes(x))) continue;
+      const core = [...q].filter(x => !EQUIP.includes(x)), ce = [...es].filter(x => !EQUIP.includes(x));
+      const inter = core.filter(x => es.has(x)).length, uni = new Set([...core, ...ce]).size;
+      if (!inter) continue;
+      let sc = inter / uni + (eq.length && ee.length ? 0.15 : 0) - (eq.length && !ee.length ? 0.1 : 0);
+      if (muscle && e.muscle.toLowerCase() === String(muscle).toLowerCase()) sc += 0.1; else if (muscle) sc -= 0.2;
+      if (!best || sc > best.score) best = { ex: e, exact: false, score: Math.round(sc * 100) / 100 };
+    }
+    return best && best.score >= 0.55 ? best : null;
+  }
+  const DOWS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+  /** obj (from extractProgramBlock) -> {plan: {name, weeks, deload, prio, days:[{name, dow, items:[{exId|null,
+   * name, muscle, sets, min, max, fuzzy}]}]}, nutrition|null, warnings: []}. Unmatched items keep exId null. */
+  function parseProgram(obj, exercises) {
+    const warn = [], int = (v) => Math.round(+v);
+    const plan = { name: String(obj.name || 'AI program').slice(0, 60), weeks: 5, deload: obj.deload !== false, prio: {}, days: [] };
+    if (obj.weeks != null) { const w = int(obj.weeks); plan.weeks = clamp(w || 5, 3, 8); if (plan.weeks !== w) warn.push(`Weeks set to ${plan.weeks} (the app runs 3-8 week blocks).`); }
+    for (const [k, v] of Object.entries(obj.prio || obj.priorities || {})) {
+      const mu = DAY_ORDER.find(m => m.toLowerCase() === String(k).toLowerCase().replace(/s$/, '') || m.toLowerCase() === String(k).toLowerCase());
+      const p = { p: 'P', priority: 'P', n: 'N', normal: 'N', m: 'M', maintain: 'M', maintenance: 'M' }[String(v).toLowerCase()];
+      if (mu && p) { if (p !== 'N') plan.prio[mu] = p; } else warn.push(`Ignored priority "${k}: ${v}".`);
+    }
+    const days = (obj.days || []).slice(0, 7); if ((obj.days || []).length > 7) warn.push('Only the first 7 days were kept.');
+    days.forEach((d, di) => {
+      let dow = null;
+      if (Number.isInteger(d.dow) && d.dow >= 0 && d.dow <= 6) dow = d.dow;
+      else if (typeof d.dow === 'string' && DOWS.includes(d.dow.slice(0, 3).toLowerCase())) dow = DOWS.indexOf(d.dow.slice(0, 3).toLowerCase());
+      const items = [];
+      (d.items || d.exercises || []).slice(0, 15).forEach(it => {
+        const nm = String(it.ex || it.exercise || it.name || '').trim(); if (!nm) return;
+        let sets = int(it.sets); if (!(sets >= 1)) { sets = 3; warn.push(`${nm}: no set count, used 3.`); } else if (sets > 10) { warn.push(`${nm}: ${sets} sets capped at 10.`); sets = 10; }
+        let min, max; const r = it.reps != null ? String(it.reps) : '';
+        const rm = r.match(/(\d+)\s*(?:-|–|—|to)\s*(\d+)/);
+        if (it.min != null && it.max != null) { min = int(it.min); max = int(it.max); }
+        else if (rm) { min = +rm[1]; max = +rm[2]; }
+        else if (/^\s*\d+\s*$/.test(r)) { const n = +r; min = Math.max(1, n - 2); max = n + 2; warn.push(`${nm}: single rep target ${n} turned into ${min}-${max} for double progression.`); }
+        const m = matchExercise(nm, exercises, it.muscle);
+        if (!(min >= 1 && max >= 1)) { min = m ? m.ex.min : 8; max = m ? m.ex.max : 12; }
+        if (min > max) [min, max] = [max, min];
+        min = clamp(min, 1, 50); max = clamp(max, min, 50);
+        const mu = m ? m.ex.muscle : (DAY_ORDER.find(x => x.toLowerCase() === String(it.muscle || '').toLowerCase()) || null);
+        items.push({ exId: m ? m.ex.id : null, name: nm, muscle: mu, sets, min, max, fuzzy: !!(m && !m.exact) });
+      });
+      if (items.length) plan.days.push({ name: String(d.name || 'Day ' + (di + 1)).slice(0, 40), dow, items });
+      else warn.push(`Day "${d.name || di + 1}" had no exercises and was skipped.`);
+    });
+    let nutrition = null; const nu = obj.nutrition;
+    if (nu && typeof nu === 'object') {
+      const k = int(nu.kcal ?? nu.calories), p = int(nu.protein ?? nu.p), c = nu.carbs ?? nu.c, f = nu.fat ?? nu.f;
+      if (k >= 1000 && k <= 6000 && p >= 40 && p <= 400) nutrition = { kcal: k, p, c: c != null ? int(c) : null, f: f != null ? int(f) : null, fiber: nu.fiber != null ? int(nu.fiber) : null };
+      else warn.push('Ignored nutrition targets outside a sane range.');
+    }
+    return { plan, nutrition, warnings: warn };
+  }
+
   // ---------- CSV ----------
   function csvCell(v) { v = String(v ?? ''); return /[",\n\r;]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
   const pad = (n) => String(n).padStart(2, '0');
@@ -1124,6 +1223,6 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
     return rows.join('\n') + '\n';
   }
 
-  const api = { mesoAdherence, deloadEarly, undoEarlyDeload, fbMoves, fbFlat, fbPrefs, FB_MV, FB_MU, moveRating, RATE_GOOD, RATE_POOR, patternOf, guessPattern, PATTERN_LABELS, ISO_PATTERNS, isIso, genCandidates, ANCHORS, LOADS, inferLoad, effW, fromEff, SET_TYPES, isWork, isHard, SEED_V, SEED_ADDED, WARMUP_SCHEMES, warmups, FB_Q, fbComplete, volumeDelta, distributeSets, weeklyCeiling, addRoom, sessionCap, SESSION_MAX, MAX_PRIO, OVERLAP, indirectSets, directTarget, directTargets, effectiveVolume, nextPrio, prioCount, clamp, TYPES, inferType, MUSCLES, VOL, UPPER, LOWER, DAY_ORDER, weeklyTarget, buildSplit, chunkSets, generatePlan, planVolume, missingMuscles, TEMPLATES, PROGRAMS, WORKOUTS, estMinutes, resolveItem, perfSummary, wowCompare, e1Trend, weightFor, uid, seedExercises, e1rm, roundTo, bump, isDeload, rirFor, plannedSets, suggest, recommend, REC_WEIGHTS, bestE1, hardSetsByMuscle, exerciseSeries, muscleIndex, stalled, toCSV, CSV_COLS, fmtDate, fmtDur, WEEK };
+  const api = { extractProgramBlock, matchExercise, parseProgram, mesoAdherence, deloadEarly, undoEarlyDeload, fbMoves, fbFlat, fbPrefs, FB_MV, FB_MU, moveRating, RATE_GOOD, RATE_POOR, patternOf, guessPattern, PATTERN_LABELS, ISO_PATTERNS, isIso, genCandidates, ANCHORS, LOADS, inferLoad, effW, fromEff, SET_TYPES, isWork, isHard, SEED_V, SEED_ADDED, WARMUP_SCHEMES, warmups, FB_Q, fbComplete, volumeDelta, distributeSets, weeklyCeiling, addRoom, sessionCap, SESSION_MAX, MAX_PRIO, OVERLAP, indirectSets, directTarget, directTargets, effectiveVolume, nextPrio, prioCount, clamp, TYPES, inferType, MUSCLES, VOL, UPPER, LOWER, DAY_ORDER, weeklyTarget, buildSplit, chunkSets, generatePlan, planVolume, missingMuscles, TEMPLATES, PROGRAMS, WORKOUTS, estMinutes, resolveItem, perfSummary, wowCompare, e1Trend, weightFor, uid, seedExercises, e1rm, roundTo, bump, isDeload, rirFor, plannedSets, suggest, recommend, REC_WEIGHTS, bestE1, hardSetsByMuscle, exerciseSeries, muscleIndex, stalled, toCSV, CSV_COLS, fmtDate, fmtDur, WEEK };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.GCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

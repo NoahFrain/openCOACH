@@ -366,4 +366,27 @@ console.log('templates + week-over-week: all tests passed');
   assert.deepStrictEqual([up.done, up.of, up.skipped, up.mins], [2, 2, 1, 45]);
   assert.deepStrictEqual([lo.done, lo.of], [1, 2]);
 }
+// AI program import: find the block, match names, validate
+{
+  const lib = C.seedExercises(), id = (n) => lib.find(e => e.name === n).id;
+  const reply = 'Here is your plan.\n\n\u201CSome intro\u201D\n```opencoach\n{\u201Cname\u201D: \u201CUL v2\u201D, "weeks": 12, "prio": {"chest": "Priority", "Calves": "maintain", "Wings": "P"},\n "days": [{"name": "Upper A", "dow": "Monday", "items": [\n  {"ex": "Bench Press (Barbell)", "sets": 3, "reps": "6–10"},\n  {"ex": "DB lateral raises", "sets": 14, "reps": "15"},\n  {"ex": "Zercher Carry", "muscle": "Hamstrings", "sets": 2, "reps": "8-12"},\n ]}, {"name": "Rest", "items": []}],\n "nutrition": {"kcal": 2600, "protein": 190},\n}\n```\nGood luck!';
+  const ex = C.extractProgramBlock(reply);
+  assert.ok(ex.obj, 'parsed despite curly quotes and trailing commas: ' + ex.error);
+  const r = C.parseProgram(ex.obj, lib), d = r.plan.days;
+  assert.strictEqual(r.plan.weeks, 8); assert.deepStrictEqual(r.plan.prio, { Chest: 'P', Calves: 'M' });
+  assert.strictEqual(d.length, 1, 'empty day dropped'); assert.strictEqual(d[0].dow, 1);
+  assert.deepStrictEqual([d[0].items[0].exId, d[0].items[0].min, d[0].items[0].max, d[0].items[0].fuzzy], [id('Bench Press (Barbell)'), 6, 10, false]);
+  assert.strictEqual(d[0].items[1].exId, id('Lateral Raise (Dumbbell)'), 'fuzzy: DB lateral raises');
+  assert.deepStrictEqual([d[0].items[1].sets, d[0].items[1].min, d[0].items[1].max, d[0].items[1].fuzzy], [10, 13, 17, true]);
+  assert.strictEqual(d[0].items[2].exId, null, 'unknown lift left for the user'); assert.strictEqual(d[0].items[2].muscle, 'Hamstrings');
+  assert.deepStrictEqual(r.nutrition, { kcal: 2600, p: 190, c: null, f: null, fiber: null });
+  assert.ok(r.warnings.length >= 3);
+  assert.ok(C.extractProgramBlock('no block here').error);
+  assert.ok(/valid JSON/.test(C.extractProgramBlock('```opencoach\n{"days": [ {"name": }]}\n```').error));
+  // equipment has to agree; plain names still find the library entry
+  assert.strictEqual(C.matchExercise('Cable lateral raise', lib).ex.id, id('Lateral Raise (Cable)'));
+  assert.strictEqual(C.matchExercise('lat pulldown', lib).ex.id, id('Lat Pulldown (Cable)'));
+  assert.strictEqual(C.matchExercise('RDL', lib).ex.id, id('Romanian Deadlift (Barbell)'));
+  assert.strictEqual(C.matchExercise('Underwater basket weaving', lib), null);
+}
 console.log('v1.15: all tests passed');

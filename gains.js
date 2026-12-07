@@ -530,6 +530,7 @@
       <div class="g2" style="margin-top:10px"><label class="xs mut">Weeks<select onchange="gui_d('weeks',+this.value)">${[3, 4, 5, 6, 7, 8].map(n => `<option ${n === d.weeks ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
       <label class="xs mut">Deload final week<div class="row" style="min-height:44px;margin-top:4px"><input type="checkbox" ${d.deload ? 'checked' : ''} onchange="gui_d('deload',this.checked)"><span class="sm" style="color:var(--tx2)">Half volume</span></div></label></div></div>`;
     if (d.asTmpl) h += `<div class="card notice sm" style="padding:10px 13px">Building a <b>program template</b>. Saving files it under More → Libraries → Templates; nothing starts.</div>`;
+    if (d.fromAI) h += `<div class="card notice sm" style="padding:10px 13px">Imported from your AI coach${d.editing ? ' onto the current block' : ''}. Check the weekly sets below (amber = short of target), adjust anything, then ${d.editing ? 'save' : 'start it'}.</div>`;
     if (d.fromTmpl && !d.asTmpl) h += `<div class="card notice sm" style="padding:10px 13px">Loaded <b>${esc(d.fromTmpl)}</b>. Swap anything you like, then start it.</div>`;
     if (!d.editing && !d.fromWiz && !d.fromTmpl && !d.tmplId) h += `<div class="card"><label class="xs mut">${d.asTmpl ? 'Start from' : 'Load template'}<select onchange="G.tmpl(this.value);this.selectedIndex=0"><option value="">Choose a program…</option>${S.programs.length ? `<optgroup label="Your programs">${S.programs.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</optgroup>` : ''}${[...new Set(C.PROGRAMS.map(p => p.group))].map(g => `<optgroup label="${esc(g)}">${C.PROGRAMS.filter(p => p.group === g).map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</optgroup>`).join('')}</select></label></div>`;
     h += prioWarn(d.prio);
@@ -871,6 +872,7 @@
   function modalHTML() {
     const q = ui.modal;
     if (q.type === 'summary') return summaryHTML(q);
+    if (q.type === 'aiimp') return ui.aiimp ? aiImpHTML() : '';
     if (q.type === 'finishAsk') return finishAskHTML(q);
     if (q.type === 'stype') {
       const it = S.active && S.active.items[q.i], st = it && it.sets[q.j]; if (!st) return '';
@@ -1189,6 +1191,64 @@
     return L.join('\n');
   }
 
+  /** library names grouped by muscle, appended to the AI summary so the AI uses names we can match */
+  function aiLibrary() {
+    return C.DAY_ORDER.map(mu => { const n = S.exercises.filter(e => e.muscle === mu).map(e => e.name); return n.length ? `${mu}: ${n.join('; ')}` : ''; }).filter(Boolean).join('\n');
+  }
+
+  // ---------- import a program from an AI reply ----------
+  /* ui.aiimp = {step: 'paste'|'review', text, res: parseProgram result, err}. Review lists anything the
+     names didn't match (Pick / Drop), loose matches, warnings and nutrition targets, then hands the plan
+     to the normal builder: as a new block, or onto the current block via the Edit plan path. */
+  function aiImpHTML() {
+    const st = ui.aiimp, close = `<button class="ico ghost" aria-label="Close" onclick="G.aiImpClose()">✕</button>`;
+    const head = (t) => `<div class="modal" onclick="if(event.target===this)G.aiImpClose()"><div class="sheet"><div class="row" style="margin-bottom:6px"><h1 class="sp" style="font-size:20px;margin:0">${t}</h1>${close}</div>`;
+    if (st.step === 'paste') return head('Import program from AI')
+      + `<div class="sm mut" style="margin-bottom:10px">Copy the AI's whole reply (or just the <span class="num">opencoach</span> code block) and paste it here.</div>
+        <textarea id="aiimp_t" rows="9" placeholder="Paste the AI reply…" style="font-size:12px;font-family:ui-monospace,Menlo,monospace" oninput="G.aiImpText(this.value)">${esc(st.text || '')}</textarea>
+        ${st.err ? `<div class="sm" style="color:var(--bad);margin-top:8px">${esc(st.err)}</div>` : ''}
+        <div class="g2" style="margin-top:10px"><button onclick="G.aiImpPaste()">Paste from clipboard</button><button class="pri" onclick="G.aiImpRead()">Read program</button></div></div></div>`;
+    const r = st.res, p = r.plan, items = p.days.flatMap((d, di) => d.items.map((it, ii) => ({ it, di, ii, day: d.name })));
+    const un = items.filter(x => !x.it.exId), fz = items.filter(x => x.it.exId && x.it.fuzzy), sets = items.reduce((a, x) => a + (x.it.exId ? x.it.sets : 0), 0);
+    const m = activeMeso(), pr = Object.keys(p.prio).filter(k => p.prio[k] === 'P');
+    let h = head('Review AI program');
+    h += `<div class="card" style="margin-bottom:10px"><b>${esc(p.name)}</b><div class="xs mut num" style="margin-top:3px">${p.days.length} day${p.days.length === 1 ? '' : 's'}/week · ${p.weeks} weeks${p.deload ? ' incl. deload' : ''} · ${sets} sets/week${pr.length ? ' · Priority: ' + esc(pr.join(', ')) : ''}</div>
+      <div class="xs mut" style="margin-top:6px">${p.days.map(d => `${esc(d.name)} (${d.items.filter(i => i.exId).reduce((a, i) => a + i.sets, 0)})`).join(' · ')}</div></div>`;
+    if (un.length) h += `<h2 style="margin-top:4px">Not in your library (${un.length})</h2><div class="card">${un.map(x => `<div class="row" style="padding:7px 0;border-bottom:1px solid var(--line)"><span class="sp sm">${esc(x.it.name)}<span class="xs mut" style="display:block">${esc(x.day)} · ${x.it.sets} x ${x.it.min}-${x.it.max}${x.it.muscle ? ' · ' + esc(x.it.muscle) : ''}</span></span><button class="sm" onclick="G.aiImpPick(${x.di},${x.ii})">Pick</button><button class="sm ghost bad" onclick="G.aiImpDrop(${x.di},${x.ii})">Drop</button></div>`).join('')}
+      <div class="xs mut" style="margin-top:8px">Pick a library exercise (or create one with ＋ in the picker), or drop it.</div></div>`;
+    if (fz.length) h += `<h2 style="margin-top:4px">Matched by name (${fz.length})</h2><div class="card">${fz.map(x => `<div class="row" style="padding:7px 0;border-bottom:1px solid var(--line)"><span class="sp xs"><span class="mut">${esc(x.it.name)} →</span> <b style="color:var(--tx2)">${esc(EX[x.it.exId].name)}</b></span><button class="sm ghost" onclick="G.aiImpPick(${x.di},${x.ii})">Change</button></div>`).join('')}</div>`;
+    if (r.warnings.length) h += `<div class="card sm" ${WARN}>${r.warnings.map(w => '• ' + esc(w)).join('<br>')}</div>`;
+    if (r.nutrition) { const n = r.nutrition; h += `<div class="card"><div class="row"><div class="sp"><b class="sm">Nutrition targets</b><div class="xs mut num" style="margin-top:3px">${n.kcal} kcal · ${n.p} g protein${n.c != null ? ' · ' + n.c + ' g carbs' : ''}${n.f != null ? ' · ' + n.f + ' g fat' : ''}</div></div><button class="sm" onclick="G.aiImpFood()">Review</button></div><div class="xs dim" style="margin-top:6px">Opens Food → Plan &amp; Coach as manual targets for you to confirm. Manual targets turn off automatic calorie coaching.</div></div>`; }
+    const ok = !un.length && items.length;
+    h += `<button class="pri" style="width:100%;margin-top:4px" ${ok ? '' : 'disabled'} onclick="G.aiImpUse('new')">Review as a new mesocycle</button>`;
+    if (m) h += `<button style="width:100%;margin-top:8px" ${ok ? '' : 'disabled'} onclick="G.aiImpUse('current')">Apply to current block (week ${m.week})</button><div class="xs dim" style="margin-top:6px">Keeps your week, logs and progression; the same exercise on the same day keeps its history.</div>`;
+    h += `<div class="xs dim" style="margin-top:8px">Either way it opens in the builder first. Nothing changes until you save.</div>`;
+    return h + `<button class="ghost" style="width:100%;margin-top:8px" onclick="G.aiImpBack()">‹ Paste a different reply</button></div></div>`;
+  }
+  /** turn a parsed plan into a builder draft; 'current' maps days by position onto the active block */
+  function aiDraft(p, mode) {
+    const toItem = (it) => ({ exId: it.exId, sets: it.sets, min: it.min, max: it.max });
+    const fixed = p.days.length && p.days.every(d => Number.isInteger(d.dow));
+    if (mode === 'current') {
+      const m = activeMeso(), d = Object.assign(clone(m), { editing: true, fromAI: true });
+      d.days = p.days.map((x, k) => {
+        const old = m.days[k], used = new Set();
+        const items = x.items.map(it => { const o = old && old.items.find(oi => oi.exId === it.exId && !used.has(oi)); if (o) used.add(o); return Object.assign(toItem(it), o && o.pid ? { pid: o.pid } : {}); });
+        const day = { id: old ? old.id : C.uid(), name: x.name, items };
+        const dow = Number.isInteger(x.dow) ? x.dow : old && old.dow; if (Number.isInteger(dow)) day.dow = dow;
+        return day;
+      });
+      if (p.weeks >= m.week) d.weeks = p.weeks;
+      d.deload = p.deload; d.prio = clone(p.prio);
+      if (fixed) d.sched = 'fixed';
+      return d;
+    }
+    const d = newDraft(); d.name = p.name; d.weeks = p.weeks; d.deload = p.deload; d.prio = clone(p.prio); d.fromAI = true;
+    d.days = p.days.map(x => Object.assign({ id: C.uid(), name: x.name, items: x.items.map(toItem) }, Number.isInteger(x.dow) ? { dow: x.dow } : {}));
+    if (fixed) d.sched = 'fixed';
+    return d;
+  }
+
   // ---------- render (the shell draws the page; this module supplies its views) ----------
   function render() { Shell.render(); }
   const VIEWS = { train: () => viewTrain(), meso: () => viewMeso(), prog: () => viewProg() };
@@ -1412,7 +1472,7 @@
       if (!d.days.some(x => x.items.length)) { toast('Add at least one exercise'); return; }
       d.days = d.days.filter(x => x.items.length);
       const bad = d.days.flatMap(x => x.items).find(i => i.min > i.max); if (bad) { toast('Min reps must be ≤ max reps'); return; }
-      const wasEditing = d.editing; delete d.editing; delete d.fromWiz; delete d.fromTmpl;
+      const wasEditing = d.editing; delete d.editing; delete d.fromWiz; delete d.fromTmpl; delete d.fromAI;
       d.days.forEach(x => x.items.forEach(it => { delete it.repl; }));
       if (wasEditing) {
         const k = S.mesos.findIndex(m => m.id === d.id), was = S.mesos[k];
@@ -1428,8 +1488,42 @@
     pm(mu) { ui.modal.muscle = ui.modal.muscle === mu ? '' : mu; $('#pmc').innerHTML = pickChips('m'); $('#pl').innerHTML = pickList(); $('#pl').scrollTop = 0; },
     pt(t) { ui.modal.tf = ui.modal.tf === t ? '' : t; $('#ptc').innerHTML = pickChips('t'); $('#pl').innerHTML = pickList(); $('#pl').scrollTop = 0; },
     swapD(di, ii) { ui.modal = { type: 'pick', mode: 'dswap', di, ii, q: '', muscle: EX[ui.draft.days[di].items[ii].exId].muscle }; render(); },
+    // --- import a program from an AI reply
+    aiImport() { if (S.active) { toast('Finish or discard the workout in progress first'); return; } ui.draft = null; ui.wiz = null; ui.aiimp = { step: 'paste', text: '' }; ui.modal = { type: 'aiimp' }; setTab('meso'); render(); },
+    aiImpText(v) { ui.aiimp.text = v; },
+    async aiImpPaste() {
+      try { const t = await navigator.clipboard.readText(); if (t) { ui.aiimp.text = t; ui.aiimp.err = ''; render(); return; } } catch (e) { }
+      toast('Clipboard blocked: long-press the box and Paste');
+    },
+    aiImpRead() {
+      const st = ui.aiimp, el = $('#aiimp_t'), t = (el && el.value) || st.text; st.text = t;
+      const ex = C.extractProgramBlock(t);
+      if (ex.error) { st.err = ex.error; render(); return; }
+      const res = C.parseProgram(ex.obj, S.exercises);
+      if (!res.plan.days.length) { st.err = 'The program block has no days with exercises.'; render(); return; }
+      st.res = res; st.step = 'review'; st.err = ''; render();
+    },
+    aiImpBack() { ui.aiimp.step = 'paste'; render(); },
+    aiImpClose() { ui.aiimp = null; ui.modal = null; render(); },
+    aiImpPick(di, ii) { const it = ui.aiimp.res.plan.days[di].items[ii]; ui.modal = { type: 'pick', mode: 'aimatch', di, ii, q: it.exId ? '' : it.name.split(/\s+/).slice(-1)[0], muscle: it.muscle || '' }; render(); },
+    aiImpDrop(di, ii) {
+      const p = ui.aiimp.res.plan; p.days[di].items.splice(ii, 1);
+      if (!p.days[di].items.length) p.days.splice(di, 1);
+      render();
+    },
+    aiImpFood() { const n = ui.aiimp.res.nutrition; ui.modal = null; MACROS.proposeTargets(n); },
+    aiImpUse(mode) {
+      const p = ui.aiimp.res.plan;
+      if (p.days.some(d => d.items.some(it => !EX[it.exId]))) { toast('Pick or drop the unmatched exercises first'); return; }
+      ui.draft = aiDraft(p, mode); ui.aiimp = null; ui.modal = null; setTab('meso'); save(); render(); window.scrollTo(0, 0);
+    },
     pick(exId) {
       const q = ui.modal, ex = EX[exId];
+      if (q.mode === 'aimatch') {
+        const it = ui.aiimp && ui.aiimp.res.plan.days[q.di].items[q.ii];
+        if (it) { it.exId = exId; it.fuzzy = false; it.muscle = ex.muscle; }
+        ui.modal = { type: 'aiimp' }; render(); return;
+      }
       if (q.mode === 'add') ui.draft.days[q.di].items.push({ exId, sets: 3, min: ex.min, max: ex.max });
       else if (q.mode === 'dswap') ui.draft.days[q.di].items[q.ii].exId = exId; // keeps sets + rep range you set
       else if (q.mode === 'wadd') ui.wdraft.items.push({ exId, sets: 3, min: ex.min, max: ex.max });
@@ -1454,7 +1548,7 @@
       }
       ui.modal = null; render();
     },
-    closeModal() { ui.modal = null; render(); },
+    closeModal() { ui.modal = ui.modal && ui.modal.mode === 'aimatch' && ui.aiimp ? { type: 'aiimp' } : null; render(); },
     exEdit(id, fromPick) {
       const ex = id ? clone(EX[id]) : { name: '', muscle: (ui.modal && ui.modal.muscle) || 'Chest', type: (ui.modal && ui.modal.tf) || 'Other', min: 8, max: 12, inc: 5 };
       ui.modal = { type: 'ex', id, ex, fromPick: !!fromPick, back: fromPick ? ui.modal : null }; render();
@@ -1596,6 +1690,7 @@
     takeLegacyBW() { const l = S._legacyBW; delete S._legacyBW; return l || null; },
     hasData: () => !!(S.sessions.length || S.mesos.length),
     hasActiveMeso: () => !!activeMeso(),
+    aiLibrary, aiImport: () => G.aiImport(),
     aiSummary,
     dayInfo,
     settingsHTML, historyHTML, libraryHTML, todayCard, templatesHTML,

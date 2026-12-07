@@ -4,7 +4,7 @@
 (function () {
   'use strict';
   const Shell = window.Shell, GAINS = window.GAINS, MACROS = window.MACROS, MC = window.MCore;
-  const BUILD = 'v1.15 · 2026-12-07';
+  const BUILD = 'v1.16 · 2026-12-07';
   const TUTORIAL_V = 1; // bump to re-show the tutorial to everyone after a major feature
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -172,16 +172,27 @@ Please:
 1. ADHERENCE: compare what I planned with what I actually did, for training and for food. Tell me whether the setup itself is making it hard to stick to: days per week or which weekdays, session length vs. the time I actually spend, total sets, exercise choice, calorie or protein targets, number of meals. Point to the numbers that show it.
 2. TRAINING CHANGES: as a coach, give concrete modifications: sets per muscle, split or days per week, exercise swaps (start with anything marked stalled or poor fit, and keep what works for me), rep ranges, session length, deload timing. Write them so I can type them into the app: per day, exercise, sets x rep range.
 3. NUTRITION CHANGES, only if my intake adherence or weight trend calls for it.
-4. Rank everything: the 3 changes with the biggest payoff first. Keep it short. If something important is missing, ask me before guessing.`;
+4. Rank everything: the 3 changes with the biggest payoff first. Keep it short. If something important is missing, ask me before guessing.
+5. When you recommend a program (or I ask for one), end your answer with it in this exact format so I can import it into the app. Use exercise names exactly as written in MY EXERCISE LIBRARY at the bottom; if you need one that isn't there, give a plain name and add "muscle". Reps are a range. "dow" (0=Sun..6=Sat) is optional. "nutrition" only if you're changing my targets. Valid JSON, no comments:
+\`\`\`opencoach
+{"name": "Upper/Lower v2", "weeks": 5, "deload": true,
+ "prio": {"Chest": "P", "Calves": "M"},
+ "days": [{"name": "Upper A", "dow": 1, "items": [
+   {"ex": "Bench Press (Dumbbell)", "sets": 3, "reps": "8-12"},
+   {"ex": "Lat Pulldown (Cable)", "sets": 3, "reps": "10-15"}]}],
+ "nutrition": {"kcal": 2600, "protein": 190, "carbs": 280, "fat": 75}}
+\`\`\`
+Priorities: "P" (Priority), "M" (Maintain); muscles not listed are Normal. Weeks 3-8, the last one is the deload when "deload" is true. Write out every training day of the week.`;
   function aiText() {
     const tr = GAINS.aiSummary(), nu = MACROS.aiSummary();
     if (!tr && !nu) return '';
-    return [AI_PROMPT, '', `--- openCOACH export, ${MC.dateKey()}, weights in ${Shell.unit()} ---`, '', tr || '## TRAINING\nNo mesocycle or workouts logged yet.', '', nu || '## NUTRITION\nNo goal or food logged yet.'].join('\n');
+    return [AI_PROMPT, '', `--- openCOACH export, ${MC.dateKey()}, weights in ${Shell.unit()} ---`, '', tr || '## TRAINING\nNo mesocycle or workouts logged yet.', '', nu || '## NUTRITION\nNo goal or food logged yet.', '', '## MY EXERCISE LIBRARY (use these exact names in the program block)', GAINS.aiLibrary()].join('\n');
   }
   function aiCardHTML() {
     const ok = !!(GAINS.hasData() || MACROS.hasData());
     return `<div class="card"><div class="row" style="align-items:flex-start"><div class="sp"><b>AI coach summary</b><div class="xs mut" style="margin-top:3px">Copy your current program, diet setup and how well you've stuck to them, with coaching instructions, then paste into ChatGPT, Claude or Gemini.</div></div><button class="sm ghost" onclick="Shell.aiHelp()">How to use</button></div>
       <div class="g2" style="margin-top:12px"><button class="pri" ${ok ? '' : 'disabled'} onclick="Shell.aiCopy()">Copy summary</button><button ${ok ? '' : 'disabled'} onclick="Shell.aiPreview()">Preview</button></div>
+      <button style="width:100%;margin-top:8px" onclick="Shell.aiImport()">Import program from AI</button>
       ${ok ? '' : '<div class="xs dim" style="margin-top:8px">Log a few workouts or food days first.</div>'}
       <div class="xs dim" style="margin-top:9px">Nothing is sent anywhere by the app. The text only leaves your phone if you paste or share it.</div></div>`;
   }
@@ -204,6 +215,7 @@ Please:
   };
   Shell.aiPreview = () => { ui.modal = { type: 'ai', view: 'preview' }; render(); };
   Shell.aiHelp = () => { ui.modal = { type: 'ai', view: 'help' }; render(); };
+  Shell.aiImport = () => { ui.modal = null; GAINS.aiImport(); };
   Shell.aiClose = () => { ui.modal = null; render(); };
   function aiModal() {
     const q = ui.modal, close = `<button class="ico ghost" aria-label="Close" onclick="Shell.aiClose()">✕</button>`;
@@ -215,7 +227,7 @@ Please:
         ${step(2, 'Paste', 'Open ChatGPT, Claude or Gemini, start a new chat and paste. The coaching instructions are already at the top, so you don’t need to type a question.')}
         ${step(3, 'Read the adherence part first', 'If it says the plan doesn’t fit your week (sessions running long, one day always skipped, weekend calories way off), fix that before adding volume.')}
         ${step(4, 'Push back and follow up', 'Ask "why?", tell it your schedule or equipment, or ask for a 4-day version. It only knows what is in the summary.')}
-        ${step(5, 'Apply in the app', 'Training: Train → Mesocycle → <b>Edit plan</b> to change sets, rep ranges or exercises (the swap button), or build a new block. Food: Food → Plan &amp; Coach to change targets.')}
+        ${step(5, 'Import the program', 'When the AI gives you a program, it ends with an <b>opencoach</b> code block. Copy its reply, come back here and tap <b>Import program from AI</b>, then paste. You review it first: exercises it couldn’t match to your library get a Pick or Drop, then it opens in the builder as a new mesocycle or applied to your current block. Nothing changes until you save. No block? Ask it: “give me that as the opencoach block”.')}
         ${step(6, 'Repeat every block', 'Copy a fresh summary at the end of each mesocycle or after a weekly check-in, and compare.')}
         <div class="xs dim" style="margin-top:10px">AI suggestions are not medical advice and can be wrong. The summary includes training and diet data; only paste it into services you trust.</div>
         <button class="pri" style="width:100%;margin-top:12px" onclick="Shell.aiClose();Shell.aiCopy()">Copy summary</button></div></div>`;
