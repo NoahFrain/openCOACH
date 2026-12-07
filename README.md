@@ -39,6 +39,7 @@ gains.js            training module: views + actions (window.GAINS, actions G.*)
 macros-core.js      nutrition logic, pure (window.MCore / node module)
 macros.js           nutrition + body module (window.MACROS, actions M.*)
 food-search.js      on-device food search + catalog loaders, pure (window.FoodSearch / node module)
+checkin-core.js     AI coach check-in questions, history and summary text, pure (window.CkCore / node module)
 data/chains.js      curated chain-restaurant menus (window.CHAIN_MENUS), hand-copied from official pages
 data/*.json         bundled catalog built by the "Food data" Action: opennutrition.json, usda.json
 scripts/build-food-db.mjs / build-usda-db.mjs   build those two files
@@ -48,9 +49,10 @@ vendor/             html5-qrcode (barcode fallback when BarcodeDetector is missi
 gains-core.test.js  node gains-core.test.js
 macros-core.test.js node --test macros-core.test.js
 food-search.test.js node --test food-search.test.js
+checkin-core.test.js node --test checkin-core.test.js
 ```
 
-Script order matters: `config → native → gains-core → macros-core → food-search → data/chains → shell → gains → macros → pro → app`.
+Script order matters: `config → native → gains-core → macros-core → food-search → checkin-core → data/chains → shell → gains → macros → pro → app`.
 
 ## Architecture
 
@@ -331,6 +333,10 @@ Filterable by priority tier (Priority → Normal → Maintain → All; opens on 
 
 A separate card on More. **Copy summary** puts one text block on the clipboard (Preview shows it, with Share): coaching instructions for the AI, then the training export (`GAINS.aiSummary`: current block as set up, weekly sets vs. target, planned vs. done per week and per training day with session length vs. planned, skipped movements, feedback counts per muscle, movement ratings, e1RM by lift, previous block's adherence while the current one is young) and the nutrition export (`MACROS.aiSummary`: goal and targets, meals, last 28 days of intake vs. target with hit rates and weekday/weekend split, weight trend vs. pace, adaptive expenditure). The instructions ask the AI to judge whether the setup itself is hurting adherence and to suggest coach-style training changes in a form you can type into the app. *How to use* walks through copy → paste → follow up → apply. Nothing is sent by the app. `mesoAdherence` (gains-core) and `intakeAdherence` (macros-core) are pure and tested.
 
+### Check-in and standing notes
+
+**Copy summary** first offers a ~30-second check-in (skippable; skipped automatically once you've checked in today): sleep, stress, energy, motivation, hunger (1-5), days and minutes you can train next block, pain (with where), goal for the next block, a comment on any question, and free notes. Answers prefill from last time. **Standing notes** (injuries, equipment, schedule, exercises you won't or love to do) are saved and sent with every export. Both go at the top of the summary as `## STANDING NOTES` / `## CHECK-IN`, with trends across check-ins (`sleep 4→3→2`), and the coaching instructions tell the AI never to program against standing notes and to fit the plan to the time you have. Stored in the backup under `shell.ai` (last 12 check-ins, one per day); logic in `checkin-core.js` (tested).
+
 ### Import a program from the AI
 
 The summary tells the AI to end any program it recommends with a ```` ```opencoach ```` JSON block (name, weeks, deload, prio, days with `ex` / `sets` / `reps` and optional `dow`, optional `nutrition`) and lists your exercise library so it uses exact names. **Import program from AI** on the card: paste the reply → `extractProgramBlock` finds and parses the block (forgiving of curly quotes, trailing commas, surrounding text) → `parseProgram` validates and clamps it (3-8 weeks, 1-10 sets, rep ranges; a single rep target becomes a ±2 range) and `matchExercise` maps names onto the library (exact, then common gym aliases, then token overlap with equipment required to agree). The review sheet lists exercises it couldn't match (Pick from the library or create one, or Drop), loose matches (Change) and warnings. It then opens in the normal builder, either as a **new mesocycle** or **applied to the current block** (days mapped by position, same exercise on the same day keeps its history). Nutrition targets, if included, open the manual-targets screen prefilled. Nothing is saved until you save in the builder or the targets screen.
@@ -376,6 +382,10 @@ node --test macros-core.test.js
 Static files: upload the folder to any HTTPS host (e.g. GitHub Pages), open it in Safari or Chrome, and add it to the home screen. Bump `V` in `sw.js` and `BUILD` in `app.js` on each release.
 
 ## Changelog
+
+### v1.17 — 2026-12-07
+- **AI coach check-in:** optional 30-second coach-style check-in when copying the summary (sleep, stress, energy, motivation, hunger, days/minutes available, pain, goal, comments, notes) with trends across check-ins.
+- **Standing notes** (injuries, equipment, schedule, exercise likes/dislikes) sent with every export; the AI is told never to program against them.
 
 ### v1.16 — 2026-12-07
 - **Import program from AI:** the AI coach summary now asks for an `opencoach` program block and lists your library; paste the reply back to review it, fix unmatched exercises, and open it in the builder as a new block or onto the current one. Suggested nutrition targets prefill the manual targets screen.
