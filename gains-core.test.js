@@ -125,7 +125,7 @@ assert.ok(tot >= 65 && tot <= 90, 'weekly direct total ' + tot);
 
 // priority limit
 assert.strictEqual(C.nextPrio({}, 'Chest'), 'P');
-assert.strictEqual(C.nextPrio({ Chest: 'P', Back: 'P', Quads: 'P' }, 'Biceps'), 'M', '4th priority skips to maintain');
+assert.strictEqual(C.nextPrio({ Chest: 'P', Back: 'P', Quads: 'P' }, 'Biceps'), 'P', 'no hard limit: a 4th priority is allowed (the UI warns)');
 assert.strictEqual(C.nextPrio({ Chest: 'P', Back: 'P', Quads: 'P' }, 'Chest'), 'M');
 assert.strictEqual(C.nextPrio({ Chest: 'M' }, 'Chest'), 'N');
 assert.strictEqual(C.prioCount({ Chest: 'P', Back: 'N', Quads: 'P' }), 2);
@@ -279,3 +279,75 @@ console.log('core v9: all tests passed');
   assert.strictEqual(C.weightFor(240, 8, 2, 5), 180);
 }
 console.log('templates + week-over-week: all tests passed');
+
+// ---------- v1.15: early deload, split feedback, freestyle days, movement ratings ----------
+{
+  // early deload: shortens the block so this week (or a later one) is the deload; undo restores the plan
+  const m = { weeks: 6, deload: true, week: 3 };
+  assert.strictEqual(C.deloadEarly(m, 2), false, 'not in the past');
+  assert.ok(C.deloadEarly(m, 3)); assert.strictEqual(m.weeks, 3); assert.ok(C.isDeload(m, 3)); assert.ok(!C.isDeload(m, 2));
+  assert.strictEqual(C.rirFor(m, 3), 4);
+  assert.ok(C.undoEarlyDeload(m)); assert.deepStrictEqual(m, { weeks: 6, deload: true, week: 3 });
+  const nd = { weeks: 5, deload: false, week: 4 };
+  assert.ok(C.deloadEarly(nd, 5), 'a block with no deload can add one'); assert.ok(C.isDeload(nd, 5));
+  C.undoEarlyDeload(nd); assert.strictEqual(nd.deload, false);
+  assert.strictEqual(C.deloadEarly({ weeks: 5, deload: true, week: 4 }, 5), false, 'already the scheduled deload');
+
+  // split feedback: pump + joint per movement, soreness + workload per muscle
+  const mv = (o) => Object.assign({ sore: 'early', work: 'good' }, o);
+  assert.ok(!C.fbComplete(mv({ mv: { a: { pump: 'low', joint: 'none' } } }), ['a', 'b']), 'every movement needs answers');
+  assert.ok(C.fbComplete(mv({ mv: { a: { pump: 'low', joint: 'none' }, b: { pump: 'mod', joint: 'none' } } }), ['a', 'b']));
+  assert.ok(!C.fbComplete({ mv: { a: { pump: 'low', joint: 'none' } } }, ['a']), 'muscle questions too');
+  assert.ok(C.fbComplete(F('low', 'early', 'none', 'good')), 'old flat answers still count');
+  // pump averages across movements; joint pain takes the worst
+  assert.deepStrictEqual(C.fbFlat(mv({ mv: { a: { pump: 'low', joint: 'none' }, b: { pump: 'low', joint: 'some' } } })), { pump: 'low', joint: 'some', sore: 'early', work: 'good' });
+  assert.strictEqual(C.fbFlat(mv({ mv: { a: { pump: 'great', joint: 'none' }, b: { pump: 'great', joint: 'none' }, c: { pump: 'low', joint: 'none' } } })).pump, 'mod');
+  assert.strictEqual(C.volumeDelta(mv({ mv: { a: { pump: 'low', joint: 'none' }, b: { pump: 'low', joint: 'none' } } })), 1);
+  assert.strictEqual(C.volumeDelta(mv({ mv: { a: { pump: 'low', joint: 'none' }, b: { pump: 'low', joint: 'high' } } })), -1, 'one bad joint backs the muscle off');
+  // cuts come off the movement that hurts; adds go to the better pump when set counts tie
+  const its = [{ exId: 'a', sets: 3 }, { exId: 'b', sets: 2 }];
+  const f = mv({ mv: { a: { pump: 'great', joint: 'none' }, b: { pump: 'low', joint: 'high' } } });
+  assert.deepStrictEqual(C.distributeSets(its.map(x => ({ ...x })), -1, 0, C.fbPrefs(f, its)), [{ i: 1, from: 2, to: 1 }]);
+  const tie = [{ exId: 'a', sets: 2 }, { exId: 'b', sets: 2 }];
+  const g = mv({ mv: { a: { pump: 'low', joint: 'none' }, b: { pump: 'great', joint: 'none' } } });
+  assert.deepStrictEqual(C.distributeSets(tie, 1, 9, C.fbPrefs(g, tie)), [{ i: 1, from: 2, to: 3 }]);
+
+  // freestyle: a muscle trains on every day you picked; fewer sets than days -> one set each day
+  const lib = Object.keys(C.VOL).flatMap(m => [1, 2, 3, 4].map(i => ({ id: m + i, muscle: m, min: 8, max: 12 })));
+  const byId = Object.fromEntries(lib.map(e => [e.id, e]));
+  const free = [['Chest', 'Forearms'], ['Back', 'Forearms'], ['Quads', 'Forearms'], ['Hamstrings', 'Forearms']];
+  const plan = C.generatePlan({ days: 4, prio: { Forearms: 'M' }, type: 'freestyle', free, exercises: lib });
+  const fa = plan.map(d => d.items.filter(it => byId[it.exId].muscle === 'Forearms').reduce((a, it) => a + it.sets, 0));
+  assert.deepStrictEqual(fa, [1, 1, 1, 1], 'maintain forearms on 4 picked days: ' + fa.join('/'));
+  const bi = C.generatePlan({ days: 4, prio: {}, type: 'freestyle', free: free.map(d => [d[0], 'Biceps']), exercises: lib })
+    .map(d => d.items.filter(it => byId[it.exId].muscle === 'Biceps').reduce((a, it) => a + it.sets, 0));
+  assert.ok(bi.every(n => n >= 1), 'biceps on every picked day: ' + bi.join('/'));
+
+  // movement ratings
+  const t0 = Date.UTC(2026, 9, 1), wk = C.WEEK;
+  assert.strictEqual(C.moveRating({ fb: [{ t: t0, pump: 'great', joint: 'none' }], series: [] }), null, 'one rating is not enough');
+  const good = C.moveRating({ fb: [0, 1, 2].map(i => ({ t: t0 + i * wk, pump: 'great', joint: 'none' })), series: [0, 1, 2, 3].map(i => ({ t: t0 + i * wk, e1: 200 + 4 * i })) });
+  assert.strictEqual(good.tier, 'good'); assert.strictEqual(good.stall, false);
+  const flat = C.moveRating({ fb: [], series: [0, 1, 2, 3, 4].map(i => ({ t: t0 + i * wk, e1: i ? 200 : 205 })) });
+  assert.strictEqual(flat.stall, true, 'no gain in the last 3'); assert.notStrictEqual(flat.tier, 'good');
+  const sore = C.moveRating({ fb: [0, 1, 2].map(i => ({ t: t0 + i * wk, pump: 'low', joint: 'high' })), series: [] });
+  assert.strictEqual(sore.tier, 'poor');
+
+  // generator: well-rated lifts lead; a stalled lift from last block is swapped for a same-pattern alternate
+  const real = C.seedExercises(), rb = Object.fromEntries(real.map(e => [e.id, e]));
+  const chest = real.filter(e => e.muscle === 'Chest' && C.patternOf(e) === 'flat');
+  const [stalledEx, altPool] = [chest[0], chest.slice(1)];
+  const base = C.generatePlan({ days: 4, prio: {}, type: 'upper-lower', exercises: real, prefer: new Set([stalledEx.id]) });
+  assert.ok(base.some(d => d.items.some(it => it.exId === stalledEx.id)), "baseline keeps last block's lift");
+  const ratings = { [stalledEx.id]: { tier: 'poor', stall: true } };
+  const p2 = C.generatePlan({ days: 4, prio: {}, type: 'upper-lower', exercises: real, prefer: new Set([stalledEx.id]), ratings });
+  const items = p2.flatMap(d => d.items);
+  assert.ok(!items.some(it => it.exId === stalledEx.id), 'stalled lift swapped out');
+  const rep = items.find(it => it.repl === stalledEx.id);
+  assert.ok(rep && altPool.some(e => e.id === rep.exId), 'tagged replacement is a flat-press alternate: ' + (rep && rb[rep.exId].name));
+  // a good rating pulls a lift to the front of its pattern
+  const fav = chest[chest.length - 1];
+  const p3 = C.generatePlan({ days: 4, prio: {}, type: 'upper-lower', exercises: real, ratings: { [fav.id]: { tier: 'good' } } });
+  assert.ok(p3.some(d => d.items.some(it => it.exId === fav.id)), 'well-rated lift picked: ' + fav.name);
+}
+console.log('v1.15: all tests passed');
