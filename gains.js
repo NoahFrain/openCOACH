@@ -507,7 +507,8 @@
     const old = S.mesos.filter(x => x.ended);
     if (old.length) {
       h += '<h2>Archived</h2>';
-      old.slice().reverse().forEach(x => { h += `<div class="card sm row"><b class="sp">${esc(x.name)}</b><span class="mut xs num">${dstr(x.start)} · ${S.sessions.filter(s => s.mesoId === x.id).length} sessions</span></div>`; });
+      old.slice().reverse().forEach(x => { h += `<div class="card sm row"><b class="sp">${esc(x.name)}</b><span class="mut xs num">${dstr(x.start)} · ${S.sessions.filter(s => s.mesoId === x.id).length} sessions</span><button class="sm ghost" title="Leave this block out of the AI coach summary (a test or abandoned block). Its workouts stay in your history." onclick="G.aiHideMeso('${x.id}')">${x.aiHide ? 'Hidden from AI' : 'Hide from AI'}</button></div>`; });
+      h += '<div class="xs dim" style="margin-top:4px">Hide test or abandoned blocks from the AI coach summary. Blocks with no workouts are left out automatically.</div>';
     }
     return h;
   }
@@ -1117,7 +1118,9 @@
    * set up, planned vs done, feedback, personal movement ratings. '' when there's nothing to say. */
   function aiSummary() {
     // no block running: describe the most recent archived one instead, so the AI still sees a plan
-    const cur = activeMeso(), m = cur || [...S.mesos].filter(x => x.ended).sort((a, b) => b.start - a.start)[0] || null, live = !!cur;
+    const inAI = (x) => x.ended && !x.aiHide && S.sessions.some(s => s.mesoId === x.id);   // hidden or never trained: not worth the AI's attention
+    const cur = activeMeso(), m = cur || [...S.mesos].filter(inAI).sort((a, b) => b.start - a.start)[0] || null, live = !!cur;
+    const pace = C.trainingPace(S.sessions.filter(s => s.start > Date.now() - 56 * 864e5)), atPace = (n) => pace ? Math.round(n * pace.minPerSet / 5) * 5 : null;
     const u = Shell.unit(), L = [], pct = (x) => x == null ? 'n/a' : Math.round(x * 100) + '%';
     const recent = S.sessions.filter(s => s.start > Date.now() - 56 * 864e5);
     if (!cur && !m && !recent.length) return '';
@@ -1141,7 +1144,7 @@
       L.push('', '### Plan (sets x rep range)');
       m.days.forEach(d => {
         const sets = d.items.reduce((a, it) => a + (+it.sets || 0), 0), min = C.estMinutes(d.items, null, (it) => restOf(EX[it.exId]));
-        L.push(`${d.name}${isFixed(m) && Number.isInteger(d.dow) ? ' (' + DOW[d.dow] + ')' : ''}: ${sets} sets, ~${min} min planned`);
+        L.push(`${d.name}${isFixed(m) && Number.isInteger(d.dow) ? ' (' + DOW[d.dow] + ')' : ''}: ${sets} sets, ~${min} min planned${pace ? `, ~${atPace(sets)} min at my real pace` : ''}`);
         d.items.forEach(it => { const ex = EX[it.exId]; if (ex) L.push(`- ${ex.name} [${ex.muscle}]: ${it.sets} x ${it.min}-${it.max}`); });
       });
       const { dir, comp, eff } = planVol(m.days);
@@ -1163,7 +1166,7 @@
         L.push(`- ${d.name}${Number.isInteger(d.dow) && isFixed(m) ? ' (' + DOW[d.dow] + ')' : ''}: done ${d.done}/${d.of} weeks, ${d.sets}/${d.plannedSets} sets${d.mins != null ? `, avg ${d.mins} min (planned ~${est})` : ''}${d.skipped ? `, ${d.skipped} movement${d.skipped === 1 ? '' : 's'} skipped` : ''}`);
       });
       // a young block says little: add the previous one's adherence
-      const prev = live && fullWks < 2 && [...S.mesos].filter(x => x.ended && x.id !== m.id).sort((a, b) => b.start - a.start)[0];
+      const prev = live && fullWks < 2 && [...S.mesos].filter(x => inAI(x) && x.id !== m.id).sort((a, b) => b.start - a.start)[0];
       if (prev) {
         const pa = C.mesoAdherence(prev, S.sessions.filter(s => s.mesoId === prev.id), EX);
         L.push(`Previous block "${prev.name}": ${spanLine(prev)}. Over the weeks it actually ran: sessions ${pct(pa.sessRate)}, sets ${pct(pa.setRate)}.`);
@@ -1186,7 +1189,7 @@
       }
     }
     // block history with real dates, so an early-ended block isn't read as its full planned length
-    const past = S.mesos.filter(x => x.ended && (!m || x.id !== m.id)).sort((a, b) => b.start - a.start).slice(0, 4);
+    const past = S.mesos.filter(x => inAI(x) && (!m || x.id !== m.id)).sort((a, b) => b.start - a.start).slice(0, 4);
     if (past.length) {
       L.push('', '### Past mesocycles (newest first; judge each only on the weeks it actually ran)');
       past.forEach(x => L.push(`- "${x.name}": ${spanLine(x)}`));
@@ -1198,19 +1201,22 @@
       L.push('', '### Recent workouts (newest first)');
       log.forEach(s => {
         const x = mz[s.mesoId], sets = s.items.reduce((a, it) => a + it.sets.filter(st => st.done !== false && C.isHard(st)).length, 0);
-        const min = s.end > s.start ? Math.round((s.end - s.start) / 60000) : null;
-        L.push(`- ${ds(s.start)} · ${s.quick || !x ? 'quick workout' : `"${x.name}" wk ${s.week}${C.isDeload(x, s.week) ? ' (deload)' : ''}`} · ${s.name || ''} · ${sets} working sets${min != null ? ` · ${min} min` : ''}`);
+        const min = C.sessionMins(s), off = min != null && min > C.MAX_PLAUSIBLE_MIN;
+        L.push(`- ${ds(s.start)} · ${s.quick || !x ? 'quick workout' : `"${x.name}" wk ${s.week}${C.isDeload(x, s.week) ? ' (deload)' : ''}`} · ${s.name || ''} · ${sets} working sets${min != null ? ` · ${min} min${off ? ' (timer left running, ignore this duration)' : ''}` : ''}`);
       });
     }
     // other training outside the block
-    const quick = recent.filter(s => s.quick).length, wk8 = recent.length / 8;
-    L.push('', `Last 8 weeks: ${recent.length} workouts (${Math.round(wk8 * 10) / 10}/week)${quick ? `, ${quick} of them quick workouts outside the mesocycle` : ''}.`);
+    const quick = recent.filter(s => s.quick).length, fq = C.trainingFrequency(S.sessions);
+    L.push('', fq.since
+      ? `Training frequency: ${fq.n} workouts since my first logged one on ${iso(fq.since)} (${fq.weeks} weeks), so ${fq.perWeek}/week${quick ? `; ${quick} were quick workouts outside a mesocycle` : ''}. Nothing before that date is in the app (not missed weeks).`
+      : `Training frequency: ${fq.n} workouts in the last 8 weeks (${fq.perWeek}/week)${quick ? `, ${quick} of them quick workouts outside the mesocycle` : ''}.`);
+    if (pace) L.push(`My real pace: about ${pace.minPerSet} min per working set (median of ${pace.n} workouts, rest and setup included; durations over ${C.MAX_PLAUSIBLE_MIN} min left out). Use it to size sessions.`);
     // movement ratings
     const R = ratings(), rated = Object.entries(R).filter(([id]) => EX[id] && S.sessions.some(s => s.start > Date.now() - 120 * 864e5 && s.items.some(i => i.exId === id)));
-    const line = ([id, r]) => `- ${EX[id].name} [${EX[id].muscle}]: score ${r.score}${r.pump != null ? ', pump ' + ['low', 'moderate', 'great'][Math.round(r.pump)] : ''}${r.joint >= 0.75 ? ', joint pain' : ''}${r.pct != null ? `, e1RM ${r.pct > 0 ? '+' : ''}${r.pct}%/week` : ''}${r.stall ? ', STALLED' : ''}`;
+    const line = ([id, r]) => `- ${EX[id].name} [${EX[id].muscle}]: score ${r.score}${r.pump != null ? ', pump ' + ['low', 'moderate', 'great'][Math.round(r.pump)] : ''}${r.joint >= 0.75 ? ', joint pain' : ''}${r.pct != null ? `, e1RM ${r.pct > 0 ? '+' : ''}${r.pct}%/week${r.capped ? ' (display cap; the real change is larger)' : ''}` : ''}${r.s ? ` over ${r.s} sessions / ${r.days} days` : ''}${r.stall ? ', STALLED' : ''}`;
     const good = rated.filter(([, r]) => r.tier === 'good' && !r.stall), bad = rated.filter(([, r]) => r.stall || r.tier === 'poor');
     if (good.length || bad.length) {
-      L.push('', '### My movement ratings (from my pump/joint feedback and e1RM trend)');
+      L.push('', `### My movement ratings (from my pump/joint feedback and e1RM trend; STALLED needs 4+ sessions over ${C.STALL_MIN_DAYS}+ days)`);
       if (good.length) { L.push('Working well:'); good.forEach(x => L.push(line(x))); }
       if (bad.length) { L.push('Stalled or poor fit:'); bad.forEach(x => L.push(line(x))); }
     }
@@ -1413,6 +1419,7 @@
       save(); if (window.Native && summary.prs) window.Native.success(); render(); window.scrollTo(0, 0);
     },
     closeSummary() { ui.modal = null; render(); },
+    aiHideMeso(id) { const x = S.mesos.find(m => m.id === id); if (!x) return; x.aiHide = !x.aiHide; save(); render(); },
     discard(skip) { if (skip || confirm('Discard this workout?')) { S.active = null; stopTimer(); if (window.Native) window.Native.keepAwake(false); save(); render(); } },
     tAdd(s) { timerEnd += s * 1000; timerBeeped = false; if (window.Native) window.Native.timerArm(Math.ceil((timerEnd - Date.now()) / 1000)); tickTimer(); }, tStop: stopTimer,
     nextWeek() { const m = activeMeso(); if (m.week >= m.weeks) { G.endMeso(); return; } if (confirm('Advance to week ' + (m.week + 1) + '?')) { m.week++; ui.pw = null; save(); render(); } },

@@ -488,8 +488,8 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
     let num = 0, den = 0; xs.forEach((x, i) => { num += (x - mx) * (ys[i] - my); den += (x - mx) ** 2; });
     if (!den) return null;
     const base = my - (num / den) * mx;                                   // fitted value at the newest point (x = 0)
-    const lim = base * 0.05, perWeek = clamp(num / den, -lim, lim);
-    return { perWeek: fix(perWeek), pct: Math.round(perWeek / base * 1000) / 10, base: fix(base), at: (w) => fix(base + perWeek * w) };
+    const lim = base * 0.05, raw = num / den, perWeek = clamp(raw, -lim, lim);
+    return { perWeek: fix(perWeek), pct: Math.round(perWeek / base * 1000) / 10, capped: Math.abs(raw) > lim, base: fix(base), at: (w) => fix(base + perWeek * w) };
   }
   /** Weight that puts `reps` reps at `rir` in reserve for a given e1RM (Epley inverse). */
   const weightFor = (e1, reps, rir, inc) => fix(roundTo(e1 / (1 + (reps + (rir || 0)) / 30), inc > 0 ? inc : 5));
@@ -960,7 +960,7 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
      estimated 1RM has moved. o: {fb: [{t, pump, joint}], series: [{t, e1}] chronological}.
      -> {score 0-100, tier 'good'|'ok'|'poor', pump 0-2, joint 0-2, pct %/week, stall, n, s} or null
      when there's nothing to go on (fewer than 2 ratings and fewer than 3 sessions). */
-  const RATE_GOOD = 62, RATE_POOR = 38;
+  const RATE_GOOD = 62, RATE_POOR = 38, STALL_MIN_DAYS = 14;
   function moveRating(o) {
     const fb = (o.fb || []).filter(x => x && x.pump).sort((a, b) => b.t - a.t).slice(0, REC_WEIGHTS.length);
     const ser = (o.series || []).filter(p => p.e1 > 0).slice(-8);
@@ -968,8 +968,10 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
     const wavg = (k, map) => { let n = 0, d = 0; fb.forEach((x, i) => { if (x[k] in map) { n += map[x[k]] * REC_WEIGHTS[i]; d += REC_WEIGHTS[i]; } }); return d ? n / d : null; };
     const pump = fb.length ? wavg('pump', PUMP_S) : null, joint = fb.length ? wavg('joint', JOINT_S) : null;
     const tr = e1Trend(ser), pct = tr ? tr.pct : null;
-    // not progressing: 4+ sessions and the last 3 never beat the earlier best, or the fitted trend is flat / falling
-    const stall = ser.length >= 4 && (stalled(ser.slice(-6)) || (pct != null && pct <= 0));
+    const days = ser.length ? Math.round((ser[ser.length - 1].t - ser[0].t) / 864e5) : 0;
+    // not progressing: 4+ sessions over 2+ weeks, and the last 3 never beat the earlier best or the fitted
+    // trend is flat / falling (4 sessions inside one high-frequency week is too little to call a stall)
+    const stall = ser.length >= 4 && days >= STALL_MIN_DAYS && (stalled(ser.slice(-6)) || (pct != null && pct <= 0));
     let score = 50;
     if (pump != null) score += (pump - 1) * 20;
     if (joint != null) score -= joint * 15;
@@ -977,7 +979,7 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
     if (stall) score -= 15;
     score = Math.round(clamp(score, 0, 100));
     const r2 = (v) => v == null ? null : Math.round(v * 100) / 100;
-    return { score, tier: score >= RATE_GOOD ? 'good' : score <= RATE_POOR ? 'poor' : 'ok', pump: r2(pump), joint: r2(joint), pct, stall, n: fb.length, s: ser.length };
+    return { score, tier: score >= RATE_GOOD ? 'good' : score <= RATE_POOR ? 'poor' : 'ok', pump: r2(pump), joint: r2(joint), pct, capped: !!(tr && tr.capped), stall, n: fb.length, s: ser.length, days };
   }
   /** muscle groups not picked on any freestyle day */
   function missingMuscles(free) {
@@ -1076,7 +1078,7 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
       const one = Object.values(byWk).map(a => a[a.length - 1]);           // a redo counts once: the last one
       const pids = new Set(d.items.map(it => it.pid).filter(Boolean));
       const skipped = one.reduce((a, s) => a + [...pids].filter(pid => !s.items.some(it => it.pid === pid)).length, 0);
-      const mins = one.filter(s => s.end > s.start).map(s => (s.end - s.start) / 60000);
+      const mins = one.map(sessionMins).filter(x => x != null && x <= MAX_PLAUSIBLE_MIN);
       return { id: d.id, name: d.name, dow: d.dow, done: one.length, of: full.length,
         sets: one.reduce((a, s) => a + hard(s), 0), plannedSets: one.reduce((a, s) => a + plannedFor(d, s.week), 0),
         mins: mins.length ? Math.round(mins.reduce((a, b) => a + b, 0) / mins.length) : null, skipped };
@@ -1085,6 +1087,31 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
     return { weeks, days,
       sessRate: full.length ? sum(full, 'done') / sum(full, 'planned') : null,
       setRate: full.length && sum(full, 'plannedSets') ? sum(full, 'sets') / sum(full, 'plannedSets') : null };
+  }
+
+  /* Session clock, for the AI summary. A workout left open for hours (timer never stopped) says nothing
+     about how long training takes, so anything past MAX_PLAUSIBLE_MIN is flagged and left out. */
+  const MAX_PLAUSIBLE_MIN = 180;
+  const sessionMins = (s) => s && s.end > s.start ? Math.round((s.end - s.start) / 60000) : null;
+  const hardSets = (s) => s.items.reduce((a, it) => a + it.sets.filter(x => x.done !== false && isHard(x)).length, 0);
+  /** Median minutes per hard set over sessions with a believable clock (10-180 min, 5+ hard sets).
+   * -> {minPerSet, n} | null with fewer than 3 such sessions. */
+  function trainingPace(sessions) {
+    const v = (sessions || []).map(s => { const m = sessionMins(s), n = hardSets(s); return m != null && m >= 10 && m <= MAX_PLAUSIBLE_MIN && n >= 5 ? m / n : null; })
+      .filter(x => x != null).sort((a, b) => a - b);
+    if (v.length < 3) return null;
+    const mid = v.length >> 1, med = v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;
+    return { minPerSet: Math.round(med * 10) / 10, n: v.length };
+  }
+  /** Workouts per week over the last `days` (default 56), counted from the first workout when that's
+   * inside the window, so someone who started 3 weeks ago isn't averaged over 8.
+   * -> {n, weeks, perWeek, since (first workout's time, or null when the whole window counts)} */
+  function trainingFrequency(sessions, now, days) {
+    const t = now || Date.now(), from = t - (days || 56) * 864e5;
+    const ss = (sessions || []).filter(s => s.start > from && s.start <= t).sort((a, b) => a.start - b.start);
+    const first = ss.length ? ss[0].start : null, late = first != null && first - from > 7 * 864e5;
+    const weeks = Math.max(1, (t - (late ? first : from)) / WEEK);
+    return { n: ss.length, weeks: Math.round(weeks * 10) / 10, perWeek: Math.round(ss.length / weeks * 10) / 10, since: late ? first : null };
   }
 
   /** When a block actually ran, for the AI summary: planned length vs the week it reached, whether it
@@ -1235,6 +1262,6 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
     return rows.join('\n') + '\n';
   }
 
-  const api = { blockSpan, extractProgramBlock, matchExercise, parseProgram, mesoAdherence, deloadEarly, undoEarlyDeload, fbMoves, fbFlat, fbPrefs, FB_MV, FB_MU, moveRating, RATE_GOOD, RATE_POOR, patternOf, guessPattern, PATTERN_LABELS, ISO_PATTERNS, isIso, genCandidates, ANCHORS, LOADS, inferLoad, effW, fromEff, SET_TYPES, isWork, isHard, SEED_V, SEED_ADDED, WARMUP_SCHEMES, warmups, FB_Q, fbComplete, volumeDelta, distributeSets, weeklyCeiling, addRoom, sessionCap, SESSION_MAX, MAX_PRIO, OVERLAP, indirectSets, directTarget, directTargets, effectiveVolume, nextPrio, prioCount, clamp, TYPES, inferType, MUSCLES, VOL, UPPER, LOWER, DAY_ORDER, weeklyTarget, buildSplit, chunkSets, generatePlan, planVolume, missingMuscles, TEMPLATES, PROGRAMS, WORKOUTS, estMinutes, resolveItem, perfSummary, wowCompare, e1Trend, weightFor, uid, seedExercises, e1rm, roundTo, bump, isDeload, rirFor, plannedSets, suggest, recommend, REC_WEIGHTS, bestE1, hardSetsByMuscle, exerciseSeries, muscleIndex, stalled, toCSV, CSV_COLS, fmtDate, fmtDur, WEEK };
+  const api = { blockSpan, trainingPace, trainingFrequency, sessionMins, MAX_PLAUSIBLE_MIN, STALL_MIN_DAYS, extractProgramBlock, matchExercise, parseProgram, mesoAdherence, deloadEarly, undoEarlyDeload, fbMoves, fbFlat, fbPrefs, FB_MV, FB_MU, moveRating, RATE_GOOD, RATE_POOR, patternOf, guessPattern, PATTERN_LABELS, ISO_PATTERNS, isIso, genCandidates, ANCHORS, LOADS, inferLoad, effW, fromEff, SET_TYPES, isWork, isHard, SEED_V, SEED_ADDED, WARMUP_SCHEMES, warmups, FB_Q, fbComplete, volumeDelta, distributeSets, weeklyCeiling, addRoom, sessionCap, SESSION_MAX, MAX_PRIO, OVERLAP, indirectSets, directTarget, directTargets, effectiveVolume, nextPrio, prioCount, clamp, TYPES, inferType, MUSCLES, VOL, UPPER, LOWER, DAY_ORDER, weeklyTarget, buildSplit, chunkSets, generatePlan, planVolume, missingMuscles, TEMPLATES, PROGRAMS, WORKOUTS, estMinutes, resolveItem, perfSummary, wowCompare, e1Trend, weightFor, uid, seedExercises, e1rm, roundTo, bump, isDeload, rirFor, plannedSets, suggest, recommend, REC_WEIGHTS, bestE1, hardSetsByMuscle, exerciseSeries, muscleIndex, stalled, toCSV, CSV_COLS, fmtDate, fmtDur, WEEK };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.GCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);
