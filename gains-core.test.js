@@ -402,4 +402,40 @@ console.log('templates + week-over-week: all tests passed');
   assert.deepStrictEqual([ed.planned, ed.early, ed.earlyDeload], [6, true, true]);
   assert.strictEqual(C.blockSpan({ start: d0, weeks: 5, week: 2 }, [], d0 + 1.5 * W).early, false, 'still running');
 }
+// e1RM trend reports when the ±5%/week cap was hit
+{
+  const d0 = Date.UTC(2026, 10, 1), W = C.WEEK;
+  const crash = C.e1Trend([0, 1, 2, 3].map(i => ({ t: d0 + i * W, e1: 173 - 18 * i })));
+  assert.strictEqual(crash.pct, -5); assert.strictEqual(crash.capped, true);
+  assert.strictEqual(C.e1Trend([0, 1, 2, 3].map(i => ({ t: d0 + i * W, e1: 200 + 2 * i }))).capped, false);
+}
+// stall needs 4+ sessions spread over 2+ weeks
+{
+  const d0 = Date.UTC(2026, 10, 1), D = 864e5;
+  const ser = (gap) => [0, 1, 2, 3, 4].map(i => ({ t: d0 + i * gap, e1: i ? 190 : 200 }));
+  assert.strictEqual(C.moveRating({ fb: [], series: ser(2 * D) }).stall, false, '5 sessions in 8 days: too soon');
+  const r = C.moveRating({ fb: [], series: ser(4 * D) });
+  assert.strictEqual(r.stall, true, '5 sessions over 16 days'); assert.strictEqual(r.days, 16);
+}
+// real pace and frequency for the AI summary
+{
+  const d0 = Date.UTC(2026, 10, 18), D = 864e5, M = 60e3;
+  const ses = (day, mins, n) => ({ start: d0 + day * D, end: d0 + day * D + mins * M, items: [{ sets: Array.from({ length: n }, () => ({ w: 100, r: 10, done: true })) }] });
+  const ss = [ses(0, 69, 24), ses(1, 60, 19), ses(2, 62, 22), ses(4, 405, 23), ses(5, 81, 25), ses(9, 72, 24), ses(10, 185, 6)];
+  const p = C.trainingPace(ss);
+  assert.strictEqual(p.n, 5, 'drops the 405-min timer and the 6-set day');
+  assert.ok(p.minPerSet > 2.8 && p.minPerSet < 3.3, 'median ~3 min/set, got ' + p.minPerSet);
+  assert.strictEqual(C.trainingPace(ss.slice(3, 5)), null, 'needs 3 believable sessions');
+  assert.strictEqual(C.sessionMins(ss[3]), 405);
+  const now = d0 + 19 * D, f = C.trainingFrequency(ss, now);
+  assert.strictEqual(f.since, d0); assert.strictEqual(f.weeks, 2.7); assert.strictEqual(f.perWeek, 2.6);
+  const old = C.trainingFrequency([{ start: now - 50 * D }, { start: now - D }], now);
+  assert.strictEqual(old.since, null); assert.strictEqual(old.weeks, 8);
+}
+// a program pasted without the ```opencoach fence (as Gemini sent it) still imports
+{
+  const reply = 'Missing Info\n * Any injuries?\n{"name": "Cut Upper/Lower 4d", "weeks": 5, "deload": true,\n "prio": {"Chest": "P"},\n "days": [{"name": "Upper A", "dow": 1, "items": [{"ex": "Chest Fly (Machine)", "sets": 3, "reps": "10-15"}]}],\n "nutrition": {"kcal": 2200, "protein": 180, "carbs": 220, "fat": 67}}\n';
+  const ex = C.extractProgramBlock(reply);
+  assert.ok(ex.obj, 'parsed'); assert.strictEqual(ex.obj.days[0].items[0].ex, 'Chest Fly (Machine)');
+}
 console.log('v1.15: all tests passed');

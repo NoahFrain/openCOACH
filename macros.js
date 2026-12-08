@@ -1969,12 +1969,14 @@
     });
     const firstLog = Object.keys(S.logs).filter(dk => (S.logs[dk] || []).length).sort()[0];
     const win = firstLog && firstLog > days[0] ? rows.filter(r => r.dk >= firstLog) : rows;
-    const ad = C.intakeAdherence(win), pc = (x) => x == null ? 'n/a' : Math.round(x * 100) + '%';
+    const ad = C.intakeAdherence(win), pc = (x) => x == null ? 'n/a' : Math.round(x * 100) + '%', sgn = (x) => (x > 0 ? '+' : '') + x;
     const part = win.filter(r => r.st === 'partial'), excl = win.filter(r => r.st === 'skip');
     L.push('', '### Last 28 days: intake vs target');
     if (firstLog && firstLog > days[0]) L.push(`I started logging food in the app on ${firstLog}; days before that are not in the app (not missed days), so the window below starts there (${win.length} days).`);
     if (ad) {
-      L.push(`Full days logged: ${ad.logged}/${ad.n}${part.length ? `; ${part.length} more day${part.length === 1 ? ' was' : 's were'} only partly logged (under half the target) and ${part.length === 1 ? 'is' : 'are'} left out of these numbers and the expenditure estimate` : ''}${excl.length ? `; ${excl.length} excluded by me` : ''}. Average on full days: ${ad.avgK} kcal (target ${ad.avgTK ?? 'n/a'}), ${ad.avgP} g protein (target ${ad.avgTP ?? 'n/a'}).`);
+      L.push(`Full days logged: ${ad.logged}/${ad.n}${part.length ? `; ${part.length} more day${part.length === 1 ? ' was' : 's were'} only partly logged (under half the target) and ${part.length === 1 ? 'is' : 'are'} left out of these numbers and the expenditure estimate` : ''}${excl.length ? `; ${excl.length} excluded by me` : ''}. Average on full days: ${ad.avgK} kcal vs ${ad.avgTK ?? 'n/a'} target on those same days${ad.avgTK ? ` (${sgn(ad.avgK - ad.avgTK)} kcal)` : ''}, ${ad.avgP} g protein vs ${ad.avgTP ?? 'n/a'}${ad.avgTP ? ` (${sgn(ad.avgP - ad.avgTP)} g)` : ''}.`);
+      const tks = [...new Set(win.filter(r => r.tK).map(r => C.round0(r.tK)))];
+      if (tks.length > 1) L.push(`My calorie target changed inside this window (${tks.join(' → ')} kcal). Judge each day against its own target in the log below, not against today's.`);
       L.push(`Calories within ±10% of target: ${pc(ad.kHit)} of days (${ad.over} over, ${ad.under} under). Protein at 90%+ of target: ${pc(ad.pHit)}.`);
       if (ad.wkdK != null && ad.wkeK != null) L.push(`Mon-Thu average ${ad.wkdK} kcal vs Fri-Sun ${ad.wkeK} kcal.`);
       const unl = win.filter(r => !r.logged && r.st !== 'partial').map(r => new Date(r.dk + 'T12:00:00').getDay()), dn = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -1982,14 +1984,18 @@
       const worst = Object.entries(cnt).sort((a, b) => b[1] - a[1]).filter(([, n]) => n >= 2).slice(0, 3);
       if (worst.length) L.push(`Most-missed logging days: ${worst.map(([d, n]) => dn[d] + ' (' + n + ')').join(', ')}.`);
       L.push('Daily log (date: kcal / protein g; target kcal / protein; T=training R=rest):');
-      win.forEach(r => L.push(`- ${r.dk}: ${r.logged ? C.round0(r.kcal) + ' / ' + C.round0(r.p) : r.st === 'partial' ? C.round0(r.kcal) + ' / ' + C.round0(r.p) + ' (PARTIAL LOG, not a real intake)' : r.st === 'skip' ? 'excluded' : 'not logged'}${r.tK ? `; ${C.round0(r.tK)} / ${C.round0(r.tP)}` : ''}${r.kind ? (r.kind === 'train' ? ' T' : ' R') : ''}`));
+      // counted as full, but well short of target: say so, so the AI doesn't read it as a real restrict day
+      const low = (r) => r.logged && r.st !== 'done' && r.tK > 0 && r.kcal < r.tK * 0.7 ? ' (LOW: may be an incomplete log)' : '';
+      win.forEach(r => L.push(`- ${r.dk}: ${r.logged ? C.round0(r.kcal) + ' / ' + C.round0(r.p) + low(r) : r.st === 'partial' ? C.round0(r.kcal) + ' / ' + C.round0(r.p) + ' (PARTIAL LOG, not a real intake)' : r.st === 'skip' ? 'excluded' : 'not logged'}${r.tK ? `; ${C.round0(r.tK)} / ${C.round0(r.tP)}` : ''}${r.kind ? (r.kind === 'train' ? ' T' : ' R') : ''}`));
     } else L.push('Nothing logged.');
     // weight trend + expenditure
     const tr = C.trendWeights(S.weights);
     if (tr.length) {
-      const last = tr[tr.length - 1], ago = tr.filter(x => x.date <= C.addDays(last.date, -28)).slice(-1)[0];
+      // compare with 4 weeks back, or with the first trend point when weigh-ins started more recently (1 week minimum)
+      const last = tr[tr.length - 1], ago = tr.filter(x => x.date <= C.addDays(last.date, -28)).slice(-1)[0] || (C.daysBetween(tr[0].date, last.date) >= 7 ? tr[0] : null);
+      const wks = ago ? C.daysBetween(ago.date, last.date) / 7 : 0, rate = ago ? W((last.trend - ago.trend) / wks) : 0;
       L.push('', '### Bodyweight');
-      L.push(`Trend weight ${W(last.trend)} ${u} (${last.date})${ago ? `; 4 weeks earlier ${W(ago.trend)} ${u}, so ${W((last.trend - ago.trend) / 4) > 0 ? '+' : ''}${W((last.trend - ago.trend) / 4)} ${u}/week` : ''}. Weigh-ins in the last 28 days: ${S.weights.filter(w => w.date >= days[0]).length}.`);
+      L.push(`Trend weight ${W(last.trend)} ${u} (${last.date})${ago ? `; ${W(ago.trend)} ${u} on ${ago.date} (${Math.round(wks * 10) / 10} weeks earlier), so ${rate > 0 ? '+' : ''}${rate} ${u}/week (${rate > 0 ? '+' : ''}${Math.round(rate / W(last.trend) * 1000) / 10}% bodyweight/week)` : '; under a week of weigh-ins, no rate yet'}. Weigh-ins in the last 28 days: ${S.weights.filter(w => w.date >= days[0]).length}.`);
       try {
         const exp = C.estimateExpenditure(S.profile, S.weights, S.logs, FOOD, coachOpts());
         L.push(`Adaptive expenditure estimate: ${C.round0(exp.tdee)} kcal/day (confidence ${Math.round((exp.confidence || 0) * 100)}%).`);

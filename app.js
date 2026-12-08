@@ -184,7 +184,15 @@ Please:
    {"ex": "Lat Pulldown (Cable)", "sets": 3, "reps": "10-15"}]}],
  "nutrition": {"kcal": 2600, "protein": 190, "carbs": 280, "fat": 75}}
 \`\`\`
-Priorities: "P" (Priority), "M" (Maintain); muscles not listed are Normal. Weeks 3-8, the last one is the deload when "deload" is true. Write out every training day of the week.`;
+Priorities: "P" (Priority), "M" (Maintain); muscles not listed are Normal. Weeks 3-8, the last one is the deload when "deload" is true. Write out every training day of the week.
+
+Reading the numbers:
+- Compare each day's intake only with that same day's target; my targets can change inside the window.
+- Training frequency counts from my first logged workout; weeks before it are not missed weeks.
+- Size sessions with my real pace (min per working set), not the "planned" minutes. Ignore durations marked as a timer left running.
+- Don't call a lift stalled or a poor fit on less data than the export shows for STALLED, and don't blame a dip on recovery if my feedback shows no soreness or excess workload.
+- With fewer than 10 full days of food logs or a low-confidence expenditure estimate, don't change calories; say what data you need.
+- If there is no CHECK-IN or STANDING NOTES section, ask me for days per week, minutes per session, injuries and equipment before writing a program. If you write one anyway, call it a draft.`;
   /* Check-in and standing notes live in Shell.meta.ai (backed up with everything else). A check-in
      saved today rides along with every copy today. */
   const aiMeta = () => Shell.meta.ai || (Shell.meta.ai = { notes: {}, checkins: [] });
@@ -195,7 +203,8 @@ Priorities: "P" (Priority), "M" (Maintain); muscles not listed are Normal. Weeks
   function aiText() {
     const tr = GAINS.aiSummary(), nu = MACROS.aiSummary();
     if (!tr && !nu) return '';
-    const ck = CkCore.checkinText(todayCheckin(), aiMeta().checkins, aiMeta().notes);
+    const ck = CkCore.checkinText(todayCheckin(), aiMeta().checkins, aiMeta().notes)
+      || '## CHECK-IN\nNone given today, and no standing notes. Ask me for days per week, minutes per session, injuries and equipment before writing a program.';
     return [AI_PROMPT, '', `--- openCOACH export, ${MC.dateKey()}, weights in ${Shell.unit()} ---`, '', ...(ck ? [ck, ''] : []), tr || '## TRAINING\nNo mesocycle or workouts logged yet.', '', nu || '## NUTRITION\nNo goal or food logged yet.', '', '## MY EXERCISE LIBRARY (use these exact names in the program block)', GAINS.aiLibrary()].join('\n');
   }
   function aiCardHTML() {
