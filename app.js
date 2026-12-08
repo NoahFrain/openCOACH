@@ -4,7 +4,7 @@
 (function () {
   'use strict';
   const Shell = window.Shell, GAINS = window.GAINS, MACROS = window.MACROS, MC = window.MCore;
-  const BUILD = 'v1.17 · 2026-12-07';
+  const BUILD = 'v1.18 · 2026-12-07';
   const TUTORIAL_V = 1; // bump to re-show the tutorial to everyone after a major feature
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -168,7 +168,7 @@
      each module. Nothing leaves the phone unless the user copies or shares it. */
   const AI_PROMPT = `You are my hypertrophy and nutrition coach. Below is an export from my tracking app, openCOACH: mesocycles with weekly sets per muscle (Priority / Normal / Maintain), double progression inside each rep range, RIR dropping 1 per week, per-workout feedback (pump, joint pain, soreness, workload), and adaptive calorie targets from my weight trend and intake.
 
-If there is a CHECK-IN or STANDING NOTES section, read it first. Never program against my standing notes (injuries, equipment, schedule, exercises I won't do), fit the plan to the days and minutes I said I have, and weigh sleep, stress, energy, motivation and hunger when deciding how hard to push.
+All dates in the export are real calendar dates. A mesocycle marked ENDED EARLY only ran the weeks listed; never treat it as its full planned length. If there is a CHECK-IN or STANDING NOTES section, read it first. Never program against my standing notes (injuries, equipment, schedule, exercises I won't do), fit the plan to the days and minutes I said I have, and weigh sleep, stress, energy, motivation and hunger when deciding how hard to push.
 
 Please:
 1. ADHERENCE: compare what I planned with what I actually did, for training and for food. Tell me whether the setup itself is making it hard to stick to: days per week or which weekdays, session length vs. the time I actually spend, total sets, exercise choice, calorie or protein targets, number of meals. Point to the numbers that show it.

@@ -383,6 +383,9 @@ Static files: upload the folder to any HTTPS host (e.g. GitHub Pages), open it i
 
 ## Changelog
 
+### v1.18 — 2026-12-07
+- **AI summary dates:** every block now shows real start/end dates, planned vs. reached week and an **ENDED EARLY** flag (`blockSpan`); adherence weeks carry their dates; new *Past mesocycles* list and a dated *Recent workouts* log (last 20). The prompt tells the AI to judge an early-ended block only on the weeks it ran.
+
 ### v1.17 — 2026-12-07
 - **AI coach check-in:** optional 30-second coach-style check-in when copying the summary (sleep, stress, energy, motivation, hunger, days/minutes available, pain, goal, comments, notes) with trends across check-ins.
 - **Standing notes** (injuries, equipment, schedule, exercise likes/dislikes) sent with every export; the AI is told never to program against them.

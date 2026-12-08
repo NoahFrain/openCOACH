@@ -1087,6 +1087,18 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
       setRate: full.length && sum(full, 'plannedSets') ? sum(full, 'sets') / sum(full, 'plannedSets') : null };
   }
 
+  /** When a block actually ran, for the AI summary: planned length vs the week it reached, whether it
+   * ended early, real dates. sessions: this meso's finished sessions. now: for a block still running. */
+  function blockSpan(meso, sessions, now) {
+    const ss = (sessions || []).filter(s => s.start).sort((a, b) => a.start - b.start);
+    const planned = meso.planWeeks || meso.weeks, reached = Math.max(1, meso.week || 1);
+    const end = meso.ended || null, to = end || now || Date.now();
+    const doneWeeks = new Set(ss.map(s => s.week)).size;
+    return { start: meso.start, end, first: ss.length ? ss[0].start : null, last: ss.length ? ss[ss.length - 1].start : null,
+      planned, reached, deload: !!(meso.planDeload ?? meso.deload), early: !!end && (reached < meso.weeks || !!meso.early),
+      earlyDeload: !!meso.early, calWeeks: Math.round((to - meso.start) / WEEK * 10) / 10, sessions: ss.length, trainedWeeks: doneWeeks };
+  }
+
   // ---------- AI program import ----------
   /* The AI coach summary asks the AI to end with a ```opencoach JSON block. These read it back:
      extractProgramBlock finds and parses it (forgiving of curly quotes, trailing commas, stray text),
@@ -1223,6 +1235,6 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
     return rows.join('\n') + '\n';
   }
 
-  const api = { extractProgramBlock, matchExercise, parseProgram, mesoAdherence, deloadEarly, undoEarlyDeload, fbMoves, fbFlat, fbPrefs, FB_MV, FB_MU, moveRating, RATE_GOOD, RATE_POOR, patternOf, guessPattern, PATTERN_LABELS, ISO_PATTERNS, isIso, genCandidates, ANCHORS, LOADS, inferLoad, effW, fromEff, SET_TYPES, isWork, isHard, SEED_V, SEED_ADDED, WARMUP_SCHEMES, warmups, FB_Q, fbComplete, volumeDelta, distributeSets, weeklyCeiling, addRoom, sessionCap, SESSION_MAX, MAX_PRIO, OVERLAP, indirectSets, directTarget, directTargets, effectiveVolume, nextPrio, prioCount, clamp, TYPES, inferType, MUSCLES, VOL, UPPER, LOWER, DAY_ORDER, weeklyTarget, buildSplit, chunkSets, generatePlan, planVolume, missingMuscles, TEMPLATES, PROGRAMS, WORKOUTS, estMinutes, resolveItem, perfSummary, wowCompare, e1Trend, weightFor, uid, seedExercises, e1rm, roundTo, bump, isDeload, rirFor, plannedSets, suggest, recommend, REC_WEIGHTS, bestE1, hardSetsByMuscle, exerciseSeries, muscleIndex, stalled, toCSV, CSV_COLS, fmtDate, fmtDur, WEEK };
+  const api = { blockSpan, extractProgramBlock, matchExercise, parseProgram, mesoAdherence, deloadEarly, undoEarlyDeload, fbMoves, fbFlat, fbPrefs, FB_MV, FB_MU, moveRating, RATE_GOOD, RATE_POOR, patternOf, guessPattern, PATTERN_LABELS, ISO_PATTERNS, isIso, genCandidates, ANCHORS, LOADS, inferLoad, effW, fromEff, SET_TYPES, isWork, isHard, SEED_V, SEED_ADDED, WARMUP_SCHEMES, warmups, FB_Q, fbComplete, volumeDelta, distributeSets, weeklyCeiling, addRoom, sessionCap, SESSION_MAX, MAX_PRIO, OVERLAP, indirectSets, directTarget, directTargets, effectiveVolume, nextPrio, prioCount, clamp, TYPES, inferType, MUSCLES, VOL, UPPER, LOWER, DAY_ORDER, weeklyTarget, buildSplit, chunkSets, generatePlan, planVolume, missingMuscles, TEMPLATES, PROGRAMS, WORKOUTS, estMinutes, resolveItem, perfSummary, wowCompare, e1Trend, weightFor, uid, seedExercises, e1rm, roundTo, bump, isDeload, rirFor, plannedSets, suggest, recommend, REC_WEIGHTS, bestE1, hardSetsByMuscle, exerciseSeries, muscleIndex, stalled, toCSV, CSV_COLS, fmtDate, fmtDur, WEEK };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.GCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);
