@@ -385,6 +385,8 @@ Static files: upload the folder to any HTTPS host (e.g. GitHub Pages), open it i
 
 ### v1.18 — 2026-12-07
 - **AI summary dates:** every block now shows real start/end dates, planned vs. reached week and an **ENDED EARLY** flag (`blockSpan`); adherence weeks carry their dates; new *Past mesocycles* list and a dated *Recent workouts* log (last 20). The prompt tells the AI to judge an early-ended block only on the weeks it ran.
+- **No block running:** the summary describes the most recently archived block (plan, adherence, feedback) and says plainly that nothing is running, instead of leaving the plan out.
+- **Food logs:** partial days (same rule as the expenditure model: under max(400, 50% of target), or excluded by you) are left out of averages and hit rates and flagged `PARTIAL LOG`; the 28-day window starts at your first food log so earlier days aren't read as missed.
 
 ### v1.17 — 2026-12-07
 - **AI coach check-in:** optional 30-second coach-style check-in when copying the summary (sleep, stress, energy, motivation, hunger, days/minutes available, pain, goal, comments, notes) with trends across check-ins.
