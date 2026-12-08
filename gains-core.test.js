@@ -389,4 +389,17 @@ console.log('templates + week-over-week: all tests passed');
   assert.strictEqual(C.matchExercise('RDL', lib).ex.id, id('Romanian Deadlift (Barbell)'));
   assert.strictEqual(C.matchExercise('Underwater basket weaving', lib), null);
 }
+// block span: an archived block that stopped at week 3 of 6 is "early", with real dates
+{
+  const d0 = Date.UTC(2026, 8, 7), W = C.WEEK;
+  const m = { start: d0, weeks: 6, deload: true, week: 3, ended: d0 + 2.5 * W };
+  const ss = [1, 1, 2, 2, 3].map((wk, i) => ({ week: wk, start: d0 + (wk - 1) * W + i * 3600e3 }));
+  const b = C.blockSpan(m, ss);
+  assert.deepStrictEqual([b.planned, b.reached, b.early, b.calWeeks, b.sessions, b.trainedWeeks], [6, 3, true, 2.5, 5, 3]);
+  assert.strictEqual(b.first, ss[0].start);
+  assert.strictEqual(C.blockSpan({ start: d0, weeks: 5, week: 5, deload: true, ended: d0 + 5 * W }, []).early, false, 'ran to the end');
+  const ed = C.blockSpan({ start: d0, weeks: 3, planWeeks: 6, early: true, deload: true, planDeload: true, week: 3, ended: d0 + 3 * W }, []);
+  assert.deepStrictEqual([ed.planned, ed.early, ed.earlyDeload], [6, true, true]);
+  assert.strictEqual(C.blockSpan({ start: d0, weeks: 5, week: 2 }, [], d0 + 1.5 * W).early, false, 'still running');
+}
 console.log('v1.15: all tests passed');

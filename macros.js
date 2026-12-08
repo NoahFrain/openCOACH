@@ -1960,22 +1960,29 @@
     const prof = S.profile || {};
     L.push(`Me: ${prof.sex || '?'}, ${prof.age || '?'} y, ${prof.heightIn ? Math.floor(prof.heightIn / 12) + "'" + Math.round(prof.heightIn % 12) + '"' : '?'}, activity ${prof.activity || '?'}.`);
     // intake adherence
+    // same rule as the expenditure model: a finished day under max(400, 50% of target) is partial
+    // (or the user excluded it), so it stays out of the averages and is flagged in the log
+    const co = coachOpts();
     const rows = days.map(dk => {
-      const t = C.dayTotals(S.logs[dk] || [], FOOD), pl = dayPlan(dk) || {}, meta = S.dayMeta[dk];
-      return { dk, kcal: t.kcal, p: t.p, tK: pl.kcal, tP: pl.p, logged: meta !== 'skip' && (S.logs[dk] || []).length > 0, kind: pl.dayKind };
+      const t = C.dayTotals(S.logs[dk] || [], FOOD), pl = dayPlan(dk) || {}, st = C.coachDayStatus(dk, t.kcal, co);
+      return { dk, kcal: t.kcal, p: t.p, tK: pl.kcal, tP: pl.p, st, logged: st === 'auto' || st === 'done', kind: pl.dayKind };
     });
-    const ad = C.intakeAdherence(rows), pc = (x) => x == null ? 'n/a' : Math.round(x * 100) + '%';
+    const firstLog = Object.keys(S.logs).filter(dk => (S.logs[dk] || []).length).sort()[0];
+    const win = firstLog && firstLog > days[0] ? rows.filter(r => r.dk >= firstLog) : rows;
+    const ad = C.intakeAdherence(win), pc = (x) => x == null ? 'n/a' : Math.round(x * 100) + '%';
+    const part = win.filter(r => r.st === 'partial'), excl = win.filter(r => r.st === 'skip');
     L.push('', '### Last 28 days: intake vs target');
+    if (firstLog && firstLog > days[0]) L.push(`I started logging food in the app on ${firstLog}; days before that are not in the app (not missed days), so the window below starts there (${win.length} days).`);
     if (ad) {
-      L.push(`Days logged: ${ad.logged}/${ad.n}. Average on logged days: ${ad.avgK} kcal (target ${ad.avgTK ?? 'n/a'}), ${ad.avgP} g protein (target ${ad.avgTP ?? 'n/a'}).`);
+      L.push(`Full days logged: ${ad.logged}/${ad.n}${part.length ? `; ${part.length} more day${part.length === 1 ? ' was' : 's were'} only partly logged (under half the target) and ${part.length === 1 ? 'is' : 'are'} left out of these numbers and the expenditure estimate` : ''}${excl.length ? `; ${excl.length} excluded by me` : ''}. Average on full days: ${ad.avgK} kcal (target ${ad.avgTK ?? 'n/a'}), ${ad.avgP} g protein (target ${ad.avgTP ?? 'n/a'}).`);
       L.push(`Calories within ±10% of target: ${pc(ad.kHit)} of days (${ad.over} over, ${ad.under} under). Protein at 90%+ of target: ${pc(ad.pHit)}.`);
       if (ad.wkdK != null && ad.wkeK != null) L.push(`Mon-Thu average ${ad.wkdK} kcal vs Fri-Sun ${ad.wkeK} kcal.`);
-      const unl = rows.filter(r => !r.logged).map(r => new Date(r.dk + 'T12:00:00').getDay()), dn = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      const unl = win.filter(r => !r.logged && r.st !== 'partial').map(r => new Date(r.dk + 'T12:00:00').getDay()), dn = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
       const cnt = {}; unl.forEach(d => { cnt[d] = (cnt[d] || 0) + 1; });
       const worst = Object.entries(cnt).sort((a, b) => b[1] - a[1]).filter(([, n]) => n >= 2).slice(0, 3);
       if (worst.length) L.push(`Most-missed logging days: ${worst.map(([d, n]) => dn[d] + ' (' + n + ')').join(', ')}.`);
       L.push('Daily log (date: kcal / protein g; target kcal / protein; T=training R=rest):');
-      rows.forEach(r => L.push(`- ${r.dk}: ${r.logged ? C.round0(r.kcal) + ' / ' + C.round0(r.p) : 'not logged'}${r.tK ? `; ${C.round0(r.tK)} / ${C.round0(r.tP)}` : ''}${r.kind ? (r.kind === 'train' ? ' T' : ' R') : ''}`));
+      win.forEach(r => L.push(`- ${r.dk}: ${r.logged ? C.round0(r.kcal) + ' / ' + C.round0(r.p) : r.st === 'partial' ? C.round0(r.kcal) + ' / ' + C.round0(r.p) + ' (PARTIAL LOG, not a real intake)' : r.st === 'skip' ? 'excluded' : 'not logged'}${r.tK ? `; ${C.round0(r.tK)} / ${C.round0(r.tP)}` : ''}${r.kind ? (r.kind === 'train' ? ' T' : ' R') : ''}`));
     } else L.push('Nothing logged.');
     // weight trend + expenditure
     const tr = C.trendWeights(S.weights);
