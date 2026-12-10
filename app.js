@@ -4,7 +4,7 @@
 (function () {
   'use strict';
   const Shell = window.Shell, GAINS = window.GAINS, MACROS = window.MACROS, MC = window.MCore;
-  const BUILD = 'v1.18 · 2026-12-07';
+  const BUILD = 'v1.19 · 2026-12-09';
   const TUTORIAL_V = 1; // bump to re-show the tutorial to everyone after a major feature
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -185,6 +185,12 @@ Please:
  "nutrition": {"kcal": 2600, "protein": 190, "carbs": 280, "fat": 75}}
 \`\`\`
 Priorities: "P" (Priority), "M" (Maintain); muscles not listed are Normal. Weeks 3-8, the last one is the deload when "deload" is true. Write out every training day of the week.
+6. Always finish with a short notes block (after the program block, if there is one). The app saves it as "Notes from coach" and sends it back to you with my next summary, so keep only what's worth remembering: "notes" is 3-6 one-line takeaways or instructions. Add "photo" only when I attached check-in photos. Valid JSON:
+\`\`\`opencoach-notes
+{"notes": ["Calories stay at 2600: weight trend is on pace", "Swap hack squat for pendulum squat on Lower A"],
+ "photo": {"bf": "15-17%", "bodyComp": "Losing from the waist; lower back still holding", "definition": "Delts and upper chest sharper; quads flat", "improved": ["Side Delts"], "lagging": ["Calves"], "lighting": "Window behind you: face it instead", "posing": "Side shot leaned back; stand neutral"}}
+\`\`\`
+If there is a PREVIOUS COACH NOTES section, build on it rather than repeat it, and say what changed since then.
 
 Reading the numbers:
 - Compare each day's intake only with that same day's target; my targets can change inside the window.
@@ -195,7 +201,7 @@ Reading the numbers:
 - If there is no CHECK-IN or STANDING NOTES section, ask me for days per week, minutes per session, injuries and equipment before writing a program. If you write one anyway, call it a draft.`;
   /* Check-in and standing notes live in Shell.meta.ai (backed up with everything else). A check-in
      saved today rides along with every copy today. */
-  const aiMeta = () => Shell.meta.ai || (Shell.meta.ai = { notes: {}, checkins: [] });
+  const aiMeta = () => { const a = Shell.meta.ai || (Shell.meta.ai = { notes: {}, checkins: [] }); if (!Array.isArray(a.coach)) a.coach = []; return a; };
   function todayCheckin() {
     const l = aiMeta().checkins, c = l[l.length - 1];
     return c && new Date(c.t).toDateString() === new Date().toDateString() ? c : null;
@@ -205,17 +211,29 @@ Reading the numbers:
     if (!tr && !nu) return '';
     const ck = CkCore.checkinText(todayCheckin(), aiMeta().checkins, aiMeta().notes)
       || '## CHECK-IN\nNone given today, and no standing notes. Ask me for days per week, minutes per session, injuries and equipment before writing a program.';
-    return [AI_PROMPT, '', `--- openCOACH export, ${MC.dateKey()}, weights in ${Shell.unit()} ---`, '', ...(ck ? [ck, ''] : []), tr || '## TRAINING\nNo mesocycle or workouts logged yet.', '', nu || '## NUTRITION\nNo goal or food logged yet.', '', '## MY EXERCISE LIBRARY (use these exact names in the program block)', GAINS.aiLibrary()].join('\n');
+    const cn = CkCore.coachText(aiMeta().coach);
+    return [AI_PROMPT, '', `--- openCOACH export, ${MC.dateKey()}, weights in ${Shell.unit()} ---`, '', ...(ck ? [ck, ''] : []), ...(cn ? [cn, ''] : []), tr || '## TRAINING\nNo mesocycle or workouts logged yet.', '', nu || '## NUTRITION\nNo goal or food logged yet.', '', '## MY EXERCISE LIBRARY (use these exact names in the program block)', GAINS.aiLibrary()].join('\n');
   }
   function aiCardHTML() {
     const ok = !!(GAINS.hasData() || MACROS.hasData());
     return `<div class="card"><div class="row" style="align-items:flex-start"><div class="sp"><b>AI coach summary</b><div class="xs mut" style="margin-top:3px">Copy your current program, diet setup and how well you've stuck to them, with coaching instructions, then paste into ChatGPT, Claude or Gemini.</div></div><button class="sm ghost" onclick="Shell.aiHelp()">How to use</button></div>
       <div class="g2" style="margin-top:12px"><button class="pri" ${ok ? '' : 'disabled'} onclick="Shell.aiCopy()">Copy summary</button><button ${ok ? '' : 'disabled'} onclick="Shell.aiPreview()">Preview</button></div>
-      <button style="width:100%;margin-top:8px" onclick="Shell.aiImport()">Import program from AI</button>
+      <button style="width:100%;margin-top:8px" onclick="Shell.aiImport()">Import AI reply</button>
       <div class="g2" style="margin-top:8px"><button class="sm" onclick="Shell.ckOpen()">Check-in${todayCheckin() ? ' ✓' : ''}</button><button class="sm" onclick="Shell.ckNotes()">Standing notes${Object.values(aiMeta().notes || {}).some(v => v && v.trim()) ? ' ✓' : ''}</button></div>
+      <button class="sm" style="width:100%;margin-top:8px" onclick="Shell.coachOpen()">Notes from coach${aiMeta().coach.length ? ` <span class="num mut">(${aiMeta().coach.length})</span>` : ''}</button>
       ${(() => { const l = aiMeta().checkins, c = l[l.length - 1]; return c ? `<div class="xs dim" style="margin-top:6px">Last check-in ${esc(new Date(c.t).toLocaleDateString())}${todayCheckin() ? ': included in today\'s copies' : ''}</div>` : ''; })()}
       ${ok ? '' : '<div class="xs dim" style="margin-top:8px">Log a few workouts or food days first.</div>'}
       <div class="xs dim" style="margin-top:9px">Nothing is sent anywhere by the app. The text only leaves your phone if you paste or share it.</div></div>`;
+  }
+  /** pictogram for a check-in pose (front / side / back relaxed, front / back double biceps) */
+  function poseSVG(k) {
+    const side = k === 'side', back = k === 'back' || k === 'bdb', dbl = k === 'fdb' || k === 'bdb';
+    const ln = (x1, y1, x2, y2, w) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke-width="${w}"/>`;
+    let g = side ? `<circle cx="31" cy="12" r="7" stroke="none"/><rect x="25" y="21" width="11" height="36" rx="5" stroke="none"/>` + ln(31, 25, 33, 54, 5) + ln(29, 57, 28, 100, 6) + ln(32, 57, 33, 100, 6)
+      : `<circle cx="30" cy="12" r="7" stroke="none"/><rect x="21" y="21" width="18" height="36" rx="6" stroke="none"/>` + ln(26, 57, 24, 100, 6) + ln(34, 57, 36, 100, 6)
+        + (dbl ? ln(22, 25, 9, 25, 5) + ln(9, 25, 10, 9, 5) + ln(38, 25, 51, 25, 5) + ln(51, 25, 50, 9, 5) : ln(22, 25, 15, 54, 5) + ln(38, 25, 45, 54, 5));
+    if (back) g += `<line class="spine" x1="30" y1="24" x2="30" y2="54" stroke-width="1.8"/>`;
+    return `<svg viewBox="0 0 60 104" width="42" height="72" fill="currentColor" stroke="currentColor" stroke-linecap="round" aria-hidden="true">${g}</svg>`;
   }
   async function copyText(t) {
     try { await navigator.clipboard.writeText(t); return true; } catch (e) { }
@@ -247,11 +265,26 @@ Reading the numbers:
     CkCore.QUESTIONS.forEach(q => { if (f[q.k] != null && f[q.k] !== '') c[q.k] = f[q.k]; const cm = f.c[q.k] && f.c[q.k].trim(); if (cm) c.c[q.k] = cm; });
     if (c.pain && c.pain !== 'none' && f.painWhere && f.painWhere.trim()) c.painWhere = f.painWhere.trim();
     if (f.notes && f.notes.trim()) c.notes = f.notes.trim();
+    if (f.photos === true) c.photos = true;
     const copy = f.copy; ui.ck = null;
     if (!CkCore.hasAnswers(c)) { toast('Nothing filled in'); if (copy) Shell.aiCopy(true); else Shell.aiClose(); return; }
     aiMeta().checkins = CkCore.addCheckin(aiMeta().checkins, c); Shell.save();
+    // photos: show the pose guide next; it copies from there
+    if (c.photos) { ui.modal = { type: 'ai', view: 'photos', copy }; render(); return; }
     if (copy) Shell.aiCopy(true); else { ui.modal = null; render(); toast('Check-in saved: included in today\'s copies'); }
   };
+  Shell.ckPhotos = (v) => { ui.ck.photos = ui.ck.photos === v ? null : v; render(); };
+  Shell.photoGuide = () => { ui.modal = { type: 'ai', view: 'photos', copy: false, look: true }; render(); };
+  Shell.photosDone = (copy) => { if (copy) Shell.aiCopy(true); else { ui.modal = null; render(); toast('Check-in saved: attach your photos when you paste the summary'); } };
+  // --- notes from coach (ui.modal.view 'coach'): saved from AI replies by Import, sent back with each summary
+  /** called by Import with the pasted reply: saves an opencoach-notes block if there is one -> the entry or null */
+  Shell.aiNotesImport = (text) => {
+    const e = CkCore.extractNotesBlock(text); if (!e) return null;
+    aiMeta().coach = CkCore.addNotes(aiMeta().coach, e); Shell.save();
+    return e;
+  };
+  Shell.coachOpen = () => { ui.modal = { type: 'ai', view: 'coach' }; render(); };
+  Shell.coachDel = (t) => { if (!confirm('Delete this note? It also stops being sent with your summaries.')) return; aiMeta().coach = aiMeta().coach.filter(x => x.t !== t); Shell.save(); render(); };
   Shell.ckNotes = () => { ui.ckn = Object.assign({}, aiMeta().notes); ui.modal = { type: 'ai', view: 'notes', back: ui.modal && ui.modal.view === 'ck' ? 'ck' : null }; render(); };
   Shell.ckNote = (k, v) => { ui.ckn[k] = v; };
   Shell.ckNotesSave = () => {
@@ -280,10 +313,51 @@ Reading the numbers:
           ${qq.where && f.pain && f.pain !== 'none' ? `<input style="margin-top:6px" placeholder="Where? e.g. left elbow on pressing" value="${esc(f.painWhere || '')}" oninput="Shell.ckText('painWhere',this.value)">` : ''}
           ${showCm ? `<input id="ckc_${qq.k}" style="margin-top:6px" placeholder="Comment (optional)" value="${esc(cm)}" oninput="Shell.ckCm('${qq.k}',this.value)">` : ''}</div>`;
       }).join('');
-      return sheet('Check-in', `<div class="xs mut">Tap what fits; skip anything. Tap again to clear.</div>${body}
+      const ph = `<div class="fb-q ckph" style="margin-top:12px;padding:10px 12px;border:1px solid var(--line);border-radius:12px"><div class="xs mut">Progress photos with this check-in?</div>
+          <div class="fb-opts" style="margin-top:4px"><button class="chip ${f.photos === true ? 'sel' : ''}" onclick="Shell.ckPhotos(true)">Yes</button><button class="chip ${f.photos === false ? 'sel' : ''}" onclick="Shell.ckPhotos(false)">No</button></div>
+          <div class="xs dim" style="margin-top:6px">${f.photos === true ? 'Next screen: the poses and how to take them. You attach the photos in your AI chat; the app never stores or sends them.' : 'The AI reviews body composition, definition and your photo setup, and the app keeps its notes for next time.'}</div></div>`;
+      return sheet('Check-in', `<div class="xs mut">Tap what fits; skip anything. Tap again to clear.</div>${ph}${body}
         <div class="fb-q" style="margin-top:14px"><div class="xs mut">Anything else your coach should know?</div><textarea rows="3" style="margin-top:4px" placeholder="e.g. travel week 3, hate lunges, gym got a pendulum squat" oninput="Shell.ckText('notes',this.value)">${esc(f.notes || '')}</textarea></div>
         <button class="sm ghost" style="margin-top:8px;padding-left:2px" onclick="Shell.ckNotes()">Standing notes (injuries, equipment, schedule) ›</button>
-        <button class="pri" style="width:100%;margin-top:10px" onclick="Shell.ckSave()">${f.copy ? 'Save & copy summary' : 'Save check-in'}</button>`);
+        <button class="pri" style="width:100%;margin-top:10px" onclick="Shell.ckSave()">${f.photos === true ? 'Save · next: photo guide ›' : f.copy ? 'Save & copy summary' : 'Save check-in'}</button>`);
+    }
+    if (q.view === 'photos') {
+      const lp = CkCore.lastPhoto(aiMeta().coach), fix = lp && [lp.photo.lighting, lp.photo.posing].filter(Boolean);
+      return sheet('Check-in photos', `<div class="sm mut" style="margin-bottom:10px">Take these the same way every time, so each check-in compares with the last.</div>
+        ${fix && fix.length ? `<div class="card notice xs" style="margin:0 0 10px;padding:9px 11px"><b>From your coach last time (${esc(new Date(lp.t).toLocaleDateString())}):</b> ${esc(fix.join(' · '))}</div>` : ''}
+        <div class="poses">${CkCore.POSES.map(p => `<div class="pose"><div class="pose-fig">${poseSVG(p.k)}</div><div class="sp"><b class="sm">${esc(p.label)}</b>${p.opt ? ' <span class="chip" style="min-height:0;padding:1px 7px;font-size:11px">optional</span>' : ''}<div class="xs mut" style="margin-top:2px">${esc(p.cue)}</div></div></div>`).join('')}</div>
+        <h2 style="margin-top:14px">Setup</h2>
+        ${CkCore.PHOTO_TIPS.map(([t, d]) => `<div style="padding:7px 0;border-top:1px solid var(--line)"><b class="sm">${esc(t)}</b><div class="xs mut" style="margin-top:2px">${esc(d)}</div></div>`).join('')}
+        <div class="card xs" style="margin:12px 0 0;padding:10px 12px"><b>Then:</b> paste the summary into your AI chat and attach the photos <b>in the same message</b>. When it replies, copy the reply and use <b>Import AI reply</b>: its photo review is saved to <b>Notes from coach</b> and sent with your next summary so it can compare.</div>
+        <div class="xs dim" style="margin-top:8px">Photos stay on your phone and in the chat you choose. openCOACH never stores or uploads them.</div>
+        ${q.look ? `<button class="pri" style="width:100%;margin-top:12px" onclick="Shell.aiClose()">Got it</button>` : `<button class="pri" style="width:100%;margin-top:12px" onclick="Shell.photosDone(${q.copy ? 'true' : 'false'})">${q.copy ? 'Copy summary' : 'Done'}</button>`}`);
+    }
+    if (q.view === 'coach') {
+      const l = aiMeta().coach.slice().reverse(), ph = l.filter(e => e.photo);
+      if (!l.length) return sheet('Notes from coach', `<div class="sm mut">Nothing yet. Copy your summary into ChatGPT, Claude or Gemini; its reply ends with a short <span class="num">opencoach-notes</span> block. Copy the reply, tap <b>Import AI reply</b> and paste: the takeaways land here, plus a photo review if you sent check-in photos.</div>
+        <div class="sm mut" style="margin-top:8px">Every summary you copy afterwards includes the latest notes, so the AI builds on what it said last time.</div>
+        <button style="width:100%;margin-top:12px" onclick="Shell.photoGuide()">How to take check-in photos</button>`);
+      const tr = ph.filter(e => e.photo.bf).slice(0, 6).reverse();
+      const row = (k, v) => v ? `<div class="xs" style="margin-top:5px"><span class="mut">${k}</span> ${esc(v)}</div>` : '';
+      let h = '';
+      if (ph.length) {
+        const lagging = {}, improved = {};
+        ph.slice(0, 4).forEach(e => { (e.photo.lagging || []).forEach(m => lagging[m] = (lagging[m] || 0) + 1); (e.photo.improved || []).forEach(m => improved[m] = (improved[m] || 0) + 1); });
+        const top = (o) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([m, n]) => esc(m) + (n > 1 ? ` <span class="dim">×${n}</span>` : '')).join(', ');
+        h += `<h2 style="margin-top:6px">Photo trend</h2><div class="card" style="margin-bottom:10px">`
+          + (tr.length ? `<div class="chips">${tr.map(e => `<span class="chip num">${esc(new Date(e.t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }))} · ${esc(e.photo.bf)}</span>`).join('')}</div>` : '')
+          + (Object.keys(improved).length ? `<div class="xs" style="margin-top:8px"><span class="mut">Improving</span> ${top(improved)}</div>` : '')
+          + (Object.keys(lagging).length ? `<div class="xs" style="margin-top:4px"><span class="mut">Lagging</span> ${top(lagging)}</div>` : '')
+          + `<div class="xs dim" style="margin-top:6px">From the last ${Math.min(4, ph.length)} photo review${ph.length === 1 ? '' : 's'}. AI estimates from photos are rough; your scale trend is the better number.</div></div>`;
+      }
+      h += '<h2>Notes</h2>' + l.map(e => {
+        const p = e.photo;
+        return `<div class="card" style="margin-bottom:10px"><div class="row"><b class="sm sp">${esc(new Date(e.t).toLocaleDateString())}</b>${p ? '<span class="chip" style="min-height:0;padding:1px 8px;font-size:11px">photo review</span>' : ''}<button class="ico ghost" aria-label="Delete" onclick="Shell.coachDel(${e.t})">✕</button></div>
+          ${(e.notes || []).length ? `<ul class="sm" style="margin:6px 0 0 18px;padding:0">${e.notes.map(x => `<li style="margin-top:3px">${esc(x)}</li>`).join('')}</ul>` : ''}
+          ${p ? `<div style="margin-top:8px;padding-top:6px;border-top:1px solid var(--line)">${row('Body fat', p.bf)}${row('Body composition', p.bodyComp)}${row('Definition', p.definition)}${row('Improved', (p.improved || []).join(', '))}${row('Lagging', (p.lagging || []).join(', '))}${row('Lighting', p.lighting)}${row('Posing', p.posing)}</div>` : ''}</div>`;
+      }).join('');
+      return sheet('Notes from coach', `<div class="xs mut" style="margin-bottom:8px">Saved from your imported AI replies. The 4 most recent go out with every summary so the AI can build on them.</div>${h}
+        <button class="sm" style="width:100%;margin-top:4px" onclick="Shell.photoGuide()">How to take check-in photos</button>`);
     }
     if (q.view === 'notes') {
       const n = ui.ckn || {};
@@ -296,11 +370,11 @@ Reading the numbers:
       return `<div class="modal" onclick="if(event.target===this)Shell.aiClose()"><div class="sheet"><div class="row" style="margin-bottom:6px"><h1 class="sp" style="font-size:20px;margin:0">Using the AI coach summary</h1>${close}</div>
         <div class="sm mut" style="margin-bottom:8px">Get a second opinion on your setup from the AI you already use. Works best after 2 or more weeks of logging.</div>
         ${step(1, 'Copy', 'Tap <b>Copy summary</b>. It holds your check-in and standing notes, your current mesocycle (days, exercises, sets, rep ranges, priorities), your nutrition goal and targets, how much of the plan you actually did, your feedback, which lifts work for you and which stalled, and the last 28 days of food and weight.')}
-        ${step(2, 'Check in (optional)', 'Copy asks for a 30-second check-in: sleep, stress, energy, motivation, hunger, days and minutes you have next block, pain, goal, and notes. <b>Standing notes</b> (injuries, equipment, schedule, exercises you won’t do) are saved and sent every time. The AI sees trends across check-ins, like sleep 4→3→2.')}
+        ${step(2, 'Check in (optional)', 'Copy asks for a 30-second check-in: sleep, stress, energy, motivation, hunger, days and minutes you have next block, pain, goal, and notes. Say yes to <b>progress photos</b> and you get the poses and setup to use; attach the photos in your AI chat. <b>Standing notes</b> (injuries, equipment, schedule, exercises you won’t do) are saved and sent every time. The AI sees trends across check-ins, like sleep 4→3→2.')}
         ${step(3, 'Paste', 'Open ChatGPT, Claude or Gemini, start a new chat and paste. The coaching instructions are already at the top, so you don’t need to type a question.')}
         ${step(4, 'Read the adherence part first', 'If it says the plan doesn’t fit your week (sessions running long, one day always skipped, weekend calories way off), fix that before adding volume.')}
         ${step(5, 'Push back and follow up', 'Ask "why?", tell it your schedule or equipment, or ask for a 4-day version. It only knows what is in the summary.')}
-        ${step(6, 'Import the program', 'When the AI gives you a program, it ends with an <b>opencoach</b> code block. Copy its reply, come back here and tap <b>Import program from AI</b>, then paste. You review it first: exercises it couldn’t match to your library get a Pick or Drop, then it opens in the builder as a new mesocycle or applied to your current block. Nothing changes until you save. No block? Ask it: “give me that as the opencoach block”.')}
+        ${step(6, 'Import the reply', 'Its answer ends with an <b>opencoach-notes</b> block (and an <b>opencoach</b> block when it gives you a program). Copy the reply, come back here, tap <b>Import AI reply</b> and paste. The notes, plus a photo review if you sent check-in photos, are saved to <b>Notes from coach</b> and sent with your next summary. A program is reviewed first: exercises it couldn’t match to your library get a Pick or Drop, then it opens in the builder as a new mesocycle or applied to your current block. Nothing changes until you save. No block? Ask it: “give me that as the opencoach block”.')}
         ${step(7, 'Repeat every block', 'Copy a fresh summary at the end of each mesocycle or after a weekly check-in, and compare.')}
         <div class="xs dim" style="margin-top:10px">AI suggestions are not medical advice and can be wrong. The summary includes training and diet data; only paste it into services you trust.</div>
         <button class="pri" style="width:100%;margin-top:12px" onclick="Shell.aiClose();Shell.aiCopy()">Copy summary</button></div></div>`;

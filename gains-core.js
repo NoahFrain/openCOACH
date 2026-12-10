@@ -189,9 +189,12 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
   }
 
   /** Set types. '' = normal working set. Warm-ups are not hard sets; drop/myo sets are hard sets
-   * but don't drive load progression (they're done below the working weight by design). */
-  const SET_TYPES = { '': 'Working', W: 'Warm-up', D: 'Drop set', M: 'Myo-reps', F: 'Failure' };
-  const isWork = (s) => !s.t || s.t === 'F';   // drives progression, recommendation, e1RM
+   * but don't drive load progression (they're done below the working weight by design).
+   * X = done on a different machine / station than usual (another brand's leg extension or fly):
+   * counts as volume, but its loads aren't comparable, so it never drives progression, the
+   * recommendation or e1RM. The next session infers progression from the movement's other history. */
+  const SET_TYPES = { '': 'Working', W: 'Warm-up', D: 'Drop set', M: 'Myo-reps', F: 'Failure', X: 'Different machine' };
+  const isWork = (s) => !s.t || s.t === 'F';   // drives progression, recommendation, e1RM (X, D, M, W never do)
   const isHard = (s) => s.t !== 'W';            // counts toward weekly volume
 
   function uid() { return Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4); }
@@ -398,6 +401,18 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
     if (ctx.deload) {
       return { mode: 'deload', from: w, to: w, sets: Array.from({ length: n }, (_, i) => ({ w, r: clamp(rAt(i), item.min, item.max) })) };
     }
+    // reference from another workout (no history in this slot): when its reps fall outside this slot's
+    // range, re-solve the load for the bottom of this range at the target RIR instead of carrying the
+    // weight across (6-10 pulldowns after 12-15 ones). Inside the range it's ordinary double progression.
+    if (ctx.cross && (last.r < item.min || last.r > item.max) && (L !== 'assist' || bw > 0)) {
+      const eff = last.r + (Number.isFinite(last.rir) ? last.rir : last.t === 'F' ? 0 : 1);
+      const moved = effW(w, L, bw), e1 = moved * (1 + Math.min(eff, 30) / 30);
+      if (e1 > 0) {
+        const nw = fromEff(weightFor(e1, item.min, ctx.rir == null ? 2 : ctx.rir, step), L, bw, step);
+        const heavier = L === 'assist' ? nw < w : nw > w, lighter = L === 'assist' ? nw > w : nw < w;
+        return { mode: heavier ? 'up' : lighter ? 'down' : 'hold', from: w, to: nw, cross: true, sets: Array.from({ length: n }, () => ({ w: nw, r: item.min })) };
+      }
+    }
     const exceeded = ctx.trigger === 'hit' ? last.r >= item.max : last.r > item.max;
     if (exceeded) {
       const eff = last.r + (Number.isFinite(last.rir) ? last.rir : 0); // reps in reserve count as reps you could have done
@@ -493,6 +508,16 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
   }
   /** Weight that puts `reps` reps at `rir` in reserve for a given e1RM (Epley inverse). */
   const weightFor = (e1, reps, rir, inc) => fix(roundTo(e1 / (1 + (reps + (rir || 0)) / 30), inc > 0 ? inc : 5));
+  /** Reps to aim for at weight `w` when the plan said `ar` reps at `aw`: same effort (Epley, `rir` in
+   * reserve), so going heavier asks for fewer reps and lighter for more. Load type aware (o: {mode, bw, rir}).
+   * -> whole reps (1-30) or null when either load is unknown. */
+  function repsFor(aw, ar, w, o) {
+    o = o || {}; const L = o.mode || 'ext', bw = +o.bw || 0, R = o.rir == null ? 2 : +o.rir;
+    const a = effW(aw, L, bw), b = effW(w, L, bw);
+    if (!(a > 0) || !(b > 0) || !(+ar > 0)) return null;
+    const e1 = a * (1 + (+ar + R) / 30);
+    return clamp(Math.round(30 * (e1 / b - 1) - R), 1, 30);
+  }
 
 
   // ---------- warm-up calculator ----------
@@ -1262,6 +1287,6 @@ Rollout (Barbell)|Abs|8-15|5`.trim().split('\n');
     return rows.join('\n') + '\n';
   }
 
-  const api = { blockSpan, trainingPace, trainingFrequency, sessionMins, MAX_PLAUSIBLE_MIN, STALL_MIN_DAYS, extractProgramBlock, matchExercise, parseProgram, mesoAdherence, deloadEarly, undoEarlyDeload, fbMoves, fbFlat, fbPrefs, FB_MV, FB_MU, moveRating, RATE_GOOD, RATE_POOR, patternOf, guessPattern, PATTERN_LABELS, ISO_PATTERNS, isIso, genCandidates, ANCHORS, LOADS, inferLoad, effW, fromEff, SET_TYPES, isWork, isHard, SEED_V, SEED_ADDED, WARMUP_SCHEMES, warmups, FB_Q, fbComplete, volumeDelta, distributeSets, weeklyCeiling, addRoom, sessionCap, SESSION_MAX, MAX_PRIO, OVERLAP, indirectSets, directTarget, directTargets, effectiveVolume, nextPrio, prioCount, clamp, TYPES, inferType, MUSCLES, VOL, UPPER, LOWER, DAY_ORDER, weeklyTarget, buildSplit, chunkSets, generatePlan, planVolume, missingMuscles, TEMPLATES, PROGRAMS, WORKOUTS, estMinutes, resolveItem, perfSummary, wowCompare, e1Trend, weightFor, uid, seedExercises, e1rm, roundTo, bump, isDeload, rirFor, plannedSets, suggest, recommend, REC_WEIGHTS, bestE1, hardSetsByMuscle, exerciseSeries, muscleIndex, stalled, toCSV, CSV_COLS, fmtDate, fmtDur, WEEK };
+  const api = { blockSpan, trainingPace, trainingFrequency, sessionMins, MAX_PLAUSIBLE_MIN, STALL_MIN_DAYS, extractProgramBlock, matchExercise, parseProgram, mesoAdherence, deloadEarly, undoEarlyDeload, fbMoves, fbFlat, fbPrefs, FB_MV, FB_MU, moveRating, RATE_GOOD, RATE_POOR, patternOf, guessPattern, PATTERN_LABELS, ISO_PATTERNS, isIso, genCandidates, ANCHORS, LOADS, inferLoad, effW, fromEff, SET_TYPES, isWork, isHard, SEED_V, SEED_ADDED, WARMUP_SCHEMES, warmups, FB_Q, fbComplete, volumeDelta, distributeSets, weeklyCeiling, addRoom, sessionCap, SESSION_MAX, MAX_PRIO, OVERLAP, indirectSets, directTarget, directTargets, effectiveVolume, nextPrio, prioCount, clamp, TYPES, inferType, MUSCLES, VOL, UPPER, LOWER, DAY_ORDER, weeklyTarget, buildSplit, chunkSets, generatePlan, planVolume, missingMuscles, TEMPLATES, PROGRAMS, WORKOUTS, estMinutes, resolveItem, perfSummary, wowCompare, e1Trend, weightFor, repsFor, uid, seedExercises, e1rm, roundTo, bump, isDeload, rirFor, plannedSets, suggest, recommend, REC_WEIGHTS, bestE1, hardSetsByMuscle, exerciseSeries, muscleIndex, stalled, toCSV, CSV_COLS, fmtDate, fmtDur, WEEK };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.GCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

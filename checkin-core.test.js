@@ -45,3 +45,42 @@ test('checkinText: standing notes, answers, trends, comments', () => {
   assert.equal(K.checkinText(null, [], {}), '');
   assert.match(K.checkinText(null, [], { schedule: 'AM only' }), /Schedule limits: AM only/);
 });
+
+test('photos: flag counts as an answer, adds the review section', () => {
+  assert.equal(K.hasAnswers({ c: {}, photos: true }), true);
+  const t = K.checkinText({ t: day(9), photos: true, c: {} }, [], {});
+  assert.match(t, /Progress photos: attached/);
+  assert.match(t, /## CHECK-IN PHOTOS/);
+  assert.match(t, /lighting and posing/);
+  assert.equal(K.photoText({ sleep: 3 }), '');
+  assert.doesNotMatch(K.checkinText({ t: day(9), sleep: 3, c: {} }, [], {}), /PHOTOS/);
+});
+
+test('extractNotesBlock: tagged block, curly quotes, trailing commas, no program confusion', () => {
+  const reply = 'Here you go.\n```opencoach\n{"name":"X","days":[{"name":"A","items":[]}]}\n```\n```opencoach-notes\n{“notes”: [“Keep calories”, “Add a calf day”,],\n "photo": {"bf": "15-17%", "lagging": ["Calves"], "lighting": "face the window", "junk": 1}}\n```';
+  const n = K.extractNotesBlock(reply);
+  assert.deepEqual(n.notes, ['Keep calories', 'Add a calf day']);
+  assert.equal(n.photo.bf, '15-17%'); assert.deepEqual(n.photo.lagging, ['Calves']); assert.equal(n.photo.lighting, 'face the window');
+  assert.equal(n.photo.junk, undefined);
+  assert.equal(K.extractNotesBlock('```opencoach\n{"name":"X","days":[]}\n```'), null);
+  assert.equal(K.extractNotesBlock('no blocks'), null);
+  // untagged fence with notes still reads; empty photo dropped
+  const u = K.extractNotesBlock('```json\n{"notes": "one; two", "photo": {}}\n```');
+  assert.deepEqual(u, { notes: ['one', 'two'], photo: null });
+});
+
+test('addNotes dedupes the same reply and caps; coachText oldest first with photo lines', () => {
+  const e = { notes: ['a'], photo: { bf: '18%', bodyComp: '', definition: 'abs showing', improved: ['Chest'], lagging: [], lighting: 'too dark', posing: '' } };
+  let l = K.addNotes([], e, day(1));
+  l = K.addNotes(l, e, day(2));
+  assert.equal(l.length, 1); assert.equal(l[0].t, day(2));
+  l = K.addNotes(l, { notes: ['b'], photo: null }, day(3));
+  for (let i = 0; i < 30; i++) l = K.addNotes(l, { notes: ['n' + i], photo: null }, day(4) + i);
+  assert.equal(l.length, K.NOTES_KEEP);
+  const t = K.coachText([{ t: day(2), ...e }, { t: day(3), notes: ['b'], photo: null }]);
+  assert.match(t, /^## PREVIOUS COACH NOTES/);
+  assert.ok(t.indexOf('2026-12-02') < t.indexOf('2026-12-03'));
+  assert.match(t, /body fat estimate: 18%/); assert.match(t, /Photo setup to fix: lighting: too dark/);
+  assert.equal(K.coachText([]), '');
+  assert.equal(K.lastPhoto([{ t: 1, photo: { bf: 'x' } }, { t: 2, photo: null }]).t, 1);
+});
