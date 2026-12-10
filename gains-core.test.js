@@ -439,3 +439,39 @@ console.log('templates + week-over-week: all tests passed');
   assert.ok(ex.obj, 'parsed'); assert.strictEqual(ex.obj.days[0].items[0].ex, 'Chest Fly (Machine)');
 }
 console.log('v1.15: all tests passed');
+// v1.19: progression falls back to the last session anywhere; different-machine sets; reps follow the weight
+{
+  const S2 = (w, r, rir, t) => ({ w, r, rir: rir ?? '', done: true, t: t || '' });
+  // same range from another workout: ordinary double progression (beat reps)
+  let g = C.suggest({ min: 8, max: 12 }, [S2(100, 10), S2(100, 9)], { n: 2, rir: 2, trigger: 'exceed', inc: 5, cross: true });
+  assert.strictEqual(g.mode, 'hold'); assert.deepStrictEqual(g.sets.map(x => [x.w, x.r]), [[100, 11], [100, 10]]); assert.ok(!g.cross);
+  // 12-15 last session, 6-10 today: re-solve for 6 reps at 2 RIR (not capped at +10%)
+  g = C.suggest({ min: 6, max: 10 }, [S2(100, 14, 1)], { n: 3, rir: 2, trigger: 'exceed', inc: 5, cross: true });
+  // e1 = 100 * (1 + 15/30) = 150 -> 150 / (1 + 8/30) = 118.4 -> 120
+  assert.strictEqual(g.mode, 'up'); assert.strictEqual(g.to, 120); assert.strictEqual(g.cross, true); assert.strictEqual(g.sets[0].r, 6);
+  // 6-10 last session, 12-15 today: lighter
+  g = C.suggest({ min: 12, max: 15 }, [S2(200, 8, 2)], { n: 3, rir: 2, inc: 5, cross: true });
+  // e1 = 200 * (1 + 10/30) = 266.7 -> /(1 + 14/30) = 181.8 -> 180
+  assert.strictEqual(g.mode, 'down'); assert.strictEqual(g.to, 180);
+  // without cross the same history holds the weight (slot logic unchanged)
+  assert.strictEqual(C.suggest({ min: 12, max: 15 }, [S2(200, 8, 2)], { n: 3, rir: 2, inc: 5 }).mode, 'hold');
+  // different-machine sets: volume yes, progression / e1RM no
+  assert.strictEqual(C.SET_TYPES.X, 'Different machine');
+  assert.strictEqual(C.isWork({ t: 'X' }), false); assert.strictEqual(C.isHard({ t: 'X' }), true);
+  g = C.suggest({ min: 8, max: 12 }, [S2(300, 15, 0, 'X')], { n: 2, rec: { w: 100, reps: 10 } });
+  assert.strictEqual(g.mode, 'rec', 'X-only history is ignored');
+  assert.strictEqual(C.recommend([{ sets: [S2(300, 15, 0, 'X')] }], { min: 8, max: 12 }, {}), null);
+  const ps = C.perfSummary([S2(300, 15, 0, 'X'), S2(100, 10, 2)], {});
+  assert.strictEqual(ps.n, 2); assert.strictEqual(Math.round(ps.e1), 133);
+  // reps follow the weight at the same effort
+  assert.strictEqual(C.repsFor(200, 8, 200), 8);
+  assert.strictEqual(C.repsFor(200, 8, 210), 6);
+  assert.strictEqual(C.repsFor(200, 8, 180), 12);
+  assert.strictEqual(C.repsFor(200, 8, 2), 30, 'clamped');
+  assert.strictEqual(C.repsFor(200, 8, 0), null); assert.strictEqual(C.repsFor(0, 8, 100), null);
+  // bodyweight lift: 180 lb trend, +20 for 8 -> +45 asks for fewer reps
+  assert.strictEqual(C.repsFor(20, 8, 45, { mode: 'bw', bw: 180 }), 4);
+  // assisted: more assistance = lighter = more reps
+  assert.ok(C.repsFor(50, 8, 70, { mode: 'assist', bw: 180 }) > 8);
+}
+console.log('v1.19: all tests passed');

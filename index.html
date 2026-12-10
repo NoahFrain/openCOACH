@@ -289,9 +289,22 @@ button.chip{min-height:32px;padding:4px 11px}
 .setrow.t-D .n{color:#c48cb3}
 .setrow.t-M .n{color:#7c9bc4}
 .setrow.t-F .n{color:var(--bad)}
+.setrow.t-X .n{color:#5fb3a6}
+.mvfb{margin-top:10px;padding:10px 12px 12px;border:1px solid var(--line);border-radius:12px;background:linear-gradient(180deg,rgba(139,116,189,.08),rgba(139,116,189,.02))}
+.mvfb.mvfb-min{display:flex;align-items:center;gap:8px;padding:4px 6px 4px 12px}
+.mvfb .fb-q:first-of-type{margin-top:6px}
+@keyframes repflash{0%{box-shadow:0 0 0 2px var(--acc,#8b74bd)}100%{box-shadow:0 0 0 0 transparent}}
+input.flash{animation:repflash .9s ease-out}
+.poses{display:flex;flex-direction:column;gap:2px}
+.pose{display:flex;gap:12px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.pose:first-child{border-top:0}
+.pose-fig{flex:0 0 52px;height:76px;display:flex;align-items:center;justify-content:center;border-radius:12px;background:var(--acc-deep);color:var(--acc-hi)}
+[data-theme=light] .pose-fig{background:rgba(109,86,161,.12);color:#6d56a1}
+.pose-fig .spine{stroke:var(--acc-deep)}
+[data-theme=light] .pose-fig .spine{stroke:#e4dff0}
 .setrow.done.t-W .n{color:var(--warn)}
 .st-ic{font-weight:800;font-size:14px;border-radius:7px;width:26px!important;height:26px;align-items:center;background:var(--card3)}
-.st-ic.t-W{color:var(--warn)}.st-ic.t-D{color:#c48cb3}.st-ic.t-M{color:#7c9bc4}.st-ic.t-F{color:var(--bad)}.st-ic.t-N{color:var(--mut)}
+.st-ic.t-W{color:var(--warn)}.st-ic.t-D{color:#c48cb3}.st-ic.t-M{color:#7c9bc4}.st-ic.t-F{color:var(--bad)}.st-ic.t-X{color:#5fb3a6}.st-ic.t-N{color:var(--mut)}
 .mi.on{border-color:var(--acc);background:var(--acc-soft)}
 
 /* Per-muscle feedback (bottom of the muscle's card) */
@@ -523,6 +536,7 @@ button:disabled{opacity:.35;pointer-events:none}
 [data-theme=light] .setrow.done .chk{color:#f3f2f6}
 [data-theme=light] .setrow.t-D .n,[data-theme=light] .st-ic.t-D{color:#9c4f86}
 [data-theme=light] .setrow.t-M .n,[data-theme=light] .st-ic.t-M{color:#3f67a0}
+[data-theme=light] .setrow.t-X .n,[data-theme=light] .st-ic.t-X{color:#2f7f73}
 [data-theme=light] .fb{background:linear-gradient(180deg,rgba(109,86,161,.07),rgba(109,86,161,.02))}
 [data-theme=light] .chip.P{border-color:rgba(109,86,161,.45)}
 .theme-seg{margin-bottom:0}

@@ -173,9 +173,8 @@ Set counts start flat and change only through feedback (below). The deload week 
 
 ### Volume feedback (per workout)
 
-When every working set for a muscle in a workout is checked off, its card asks:
-- **Per movement:** **Pump** (low / moderate / great) and **Joint pain** (none / some / a lot). Stored in `fb[muscle].mv[exId]`; they also feed that movement's personal rating.
-- **Per muscle:** **Soreness since last time** (never sore / healed early / healed on time / still sore) and **Workload** (easy / good / pushed limits / too much).
+- **Per movement**, right under it as soon as its last set is checked off: **Pump** (low / moderate / great) and **Joint pain** (none / some / a lot). Folds to one line once answered (*Edit* reopens it). Stored in `fb[muscle].mv[exId]`; they also feed that movement's personal rating.
+- **Per muscle**, on its last card once every working set for the muscle is checked off: **Soreness since last time** (never sore / healed early / healed on time / still sore) and **Workload** (easy / good / pushed limits / too much). It names any movement still missing its pump / joint answers.
 
 For the set change, movement answers roll up (`fbFlat`): pump is the mean across movements, joint pain the worst. Cuts come off the movement that hurts first; adds go to the fewest-sets movement, ties to the better pump (`fbPrefs`). Older sessions with flat muscle-level answers read the same.
 
@@ -206,7 +205,9 @@ Train → *Beat up? Deload early* (or the Mesocycle card): deload this week or n
 
 ### Progression: double progression
 
-Keyed to the **movement in a specific workout**, week over week: the app looks only at the last time that lift was done in the same workout slot. Lat pulldowns at 6–10 in Workout 1 and at 12–15 in Workout 4 progress independently.
+Keyed to the **movement in a specific workout**, week over week: the app improves on the last time that lift was done in the same workout slot (*last week*). Lat pulldowns at 6–10 in Workout 1 and at 12–15 in Workout 4 progress independently.
+
+**No last week** (new block, first time in the slot, a swap, a quick workout): it improves on the **last session** of that movement anywhere instead. Inside this slot's range that's ordinary double progression (*Beat last session*); if the last session's reps fall outside this slot's range, the load is re-solved for the bottom of the range at 2 RIR from that set's e1RM, not capped at +10% (`suggest(..., { cross: true })`). The 2-RIR recommendation prefills only when the movement has no usable history at all.
 
 | Last working set vs. range | Next week |
 |---|---|
@@ -256,8 +257,13 @@ If the workout slot has its own history, double progression prefills the weights
 | Drop set `D` | ✓ | – | none |
 | Myo-reps `M` | ✓ | – | 20 s |
 | Failure `F` (RIR 0) | ✓ | ✓ | exercise rest |
+| Different machine `X` | ✓ | – | exercise rest |
 
 Types carry to the same position next week; drop and myo sets keep last week's numbers. The set counter excludes warm-ups.
+
+**Different machine** (`X`, or ⋯ → *Different machine today*): for a leg extension or fly that isn't your usual one. Picking it on one set marks all of that movement's open working sets. Volume counts; progression, the recommendation, e1RM, PRs and week-over-week ignore it, and a performance with only `X` sets is skipped, so next session progresses from the history before it. `X` never carries forward.
+
+**Reps follow the weight.** Changing an open working set's weight re-solves its reps at the same effort as the plan (`repsFor`: Epley at 2 RIR on load moved; 200 × 8 planned, type 210 → 6). Later sets that follow the weight change too. The anchor is taken before the first keystroke, so partial typing never compounds; typing reps yourself makes them the new anchor.
 
 **⋯ menu** on each movement (add items to `ITEM_MENU` in `gains.js`):
 - **Add warm-up sets:** ramp to the first working weight.
@@ -337,6 +343,12 @@ A separate card on More. **Copy summary** puts one text block on the clipboard (
 
 **Copy summary** first offers a ~30-second check-in (skippable; skipped automatically once you've checked in today): sleep, stress, energy, motivation, hunger (1-5), days and minutes you can train next block, pain (with where), goal for the next block, a comment on any question, and free notes. Answers prefill from last time. **Standing notes** (injuries, equipment, schedule, exercises you won't or love to do) are saved and sent with every export. Both go at the top of the summary as `## STANDING NOTES` / `## CHECK-IN`, with trends across check-ins (`sleep 4→3→2`), and the coaching instructions tell the AI never to program against standing notes and to fit the plan to the time you have. Stored in the backup under `shell.ai` (last 12 check-ins, one per day); logic in `checkin-core.js` (tested).
 
+### Check-in photos and Notes from coach
+
+The check-in starts with **Progress photos with this check-in?** *Yes* leads to a pose guide (front, side and back relaxed; optional front and back double biceps, each with a pictogram and cue) and setup tips (same spot, time and shorts; light from the front; camera at mid-torso; no pump), plus last time's lighting and posing feedback. The summary then gets a `## CHECK-IN PHOTOS` section asking the AI to review body composition (with a body-fat range), muscle definition against your priorities, and the lighting and posing. The user attaches the photos in the AI chat; the app never stores or uploads them.
+
+Every summary asks the AI to finish with an ```` ```opencoach-notes ```` block: `notes` (3-6 takeaways) and, with photos, `photo` (`bf`, `bodyComp`, `definition`, `improved`, `lagging`, `lighting`, `posing`). **Import AI reply** saves it (the same reply twice is kept once; last 24 in `shell.ai.coach`) and still handles any program block; a reply with notes only shows what was saved. **Notes from coach** on the card shows a photo trend (body-fat estimates, muscles named improving / lagging over the last 4 reviews) and every entry, deletable. The 4 most recent go out with each summary as `## PREVIOUS COACH NOTES`, so the AI builds on them. Logic in `checkin-core.js` (`photoText`, `extractNotesBlock`, `addNotes`, `coachText`; tested).
+
 ### Import a program from the AI
 
 The summary tells the AI to end any program it recommends with a ```` ```opencoach ```` JSON block (name, weeks, deload, prio, days with `ex` / `sets` / `reps` and optional `dow`, optional `nutrition`) and lists your exercise library so it uses exact names. **Import program from AI** on the card: paste the reply → `extractProgramBlock` finds and parses the block (forgiving of curly quotes, trailing commas, surrounding text) → `parseProgram` validates and clamps it (3-8 weeks, 1-10 sets, rep ranges; a single rep target becomes a ±2 range) and `matchExercise` maps names onto the library (exact, then common gym aliases, then token overlap with equipment required to agree). The review sheet lists exercises it couldn't match (Pick from the library or create one, or Drop), loose matches (Change) and warnings. It then opens in the normal builder, either as a **new mesocycle** or **applied to the current block** (days mapped by position, same exercise on the same day keeps its history). Nutrition targets, if included, open the manual-targets screen prefilled. Nothing is saved until you save in the builder or the targets screen.
@@ -382,6 +394,14 @@ node --test macros-core.test.js
 Static files: upload the folder to any HTTPS host (e.g. GitHub Pages), open it in Safari or Chrome, and add it to the home screen. Bump `V` in `sw.js` and `BUILD` in `app.js` on each release.
 
 ## Changelog
+
+### v1.19 — 2026-12-09
+- **Feedback per movement:** pump and joint pain pop up under each movement as soon as its last set is checked; soreness and workload stay on the muscle's last card.
+- **Progression:** improves on last week in this workout; with no last week, on the last session of that movement anywhere (re-solved for this rep range when it differs) instead of the 2-RIR average.
+- **Reps follow the weight:** change a set's weight and its rep target recalculates at the same effort.
+- **Different machine set type (`X`):** counts as volume, skipped for progression, 1RM and PRs; next session progresses from your other history.
+- **Check-in photos:** optional, with a pose guide and setup tips; the AI reviews body composition, definition, lighting and posing.
+- **Notes from coach:** every AI reply ends with an `opencoach-notes` block; *Import AI reply* saves it, More shows the trend, and the latest notes ride along with each summary.
 
 ### v1.18 — 2026-12-07
 - **AI summary dates:** every block now shows real start/end dates, planned vs. reached week and an **ENDED EARLY** flag (`blockSpan`); adherence weeks carry their dates; new *Past mesocycles* list and a dated *Recent workouts* log (last 20). The prompt tells the AI to judge an early-ended block only on the weeks it ran.

@@ -89,8 +89,11 @@
 
   // ---------- helpers ----------
   const newest = () => [...S.sessions].sort((a, b) => b.start - a.start);
-  const hasDone = (i) => i.sets.some(x => x.done);
-  /** Last time this movement was done in THIS workout (same meso + same day slot). Drives up/hold/down. */
+  /* a performance progression can use: at least one checked working/failure set with reps. A movement
+     done only on a different machine (X sets) or only as drop/myo sets is skipped, so the next session
+     reads the history before it. */
+  const hasDone = (i) => i.sets.some(x => x.done && C.isWork(x) && +x.r > 0);
+  /** Last time this movement was done in THIS workout (same meso + same day slot): "last week". Drives up/hold/down. */
   function sameDayPrev(exId, mesoId, dayId, pid) {
     for (const s of newest()) {
       if (s.mesoId !== mesoId || s.dayId !== dayId) continue;
@@ -99,7 +102,7 @@
     }
     return null;
   }
-  /** Most recent instance of the movement anywhere (for the "Last:" line when this workout has none). */
+  /** Most recent instance of the movement anywhere: progression's fallback when this workout has no last week. */
   function lastAny(exId) {
     for (const s of newest()) { const it = s.items.find(i => i.exId === exId && hasDone(i)); if (it) return { it, s }; }
     return null;
@@ -116,7 +119,7 @@
   const bwAt = (t) => Shell.bwAt(t);
   const curBW = () => Shell.bwAt(Date.now());
   const loadOf = (ex) => (ex && ex.load) || 'ext';
-  const TLBL = { W: 'W', D: 'D', M: 'M', F: 'F' };
+  const TLBL = { W: 'W', D: 'D', M: 'M', F: 'F', X: 'X' };
   const setStr = (sets) => sets.filter(x => x.done && x.t !== 'W').map(x => (x.t ? x.t + ' ' : '') + fw(x.w) + '×' + x.r + (Number.isFinite(x.rir) ? ' (' + x.rir + ')' : '')).join(', ');
   const restOf = (ex) => (ex && Number.isFinite(ex.rest)) ? ex.rest : S.settings.rest;
   /** rest for a movement in the open workout: a quick-workout template's rest wins, then the exercise's, then the default */
@@ -178,19 +181,21 @@
     const hist = instances(exId, 50).map(x => ({ sets: x.sets.map(st => Object.assign({}, st, { w: C.effW(st.w, L, bwAt(x.s.start)) })) }));
     let rec = (L === 'ext' || bw > 0) ? C.recommend(hist, { min: tmpl.min, max: tmpl.max }, { rir: 2, inc: ex.inc }) : null;
     if (rec && L !== 'ext') rec = Object.assign({}, rec, { w: C.fromEff(rec.w, L, bw, ex.inc) });
-    const sg = C.suggest({ min: tmpl.min, max: tmpl.max }, prev && prev.it.sets, { n, rir: 2, deload: !!m && C.isDeload(m, week), trigger: S.settings.trigger, dropBelow: S.settings.dropBelow, inc: ex.inc, rec, load: L, bw });
+    // progression: improve on last week (this workout slot); with no last week, on the last session of this movement anywhere
     const other = prev ? null : lastAny(exId), ref = prev || other;
-    // carry set types forward by position (e.g. last set as a drop set); drop/myo sets keep last week's numbers
+    const sg = C.suggest({ min: tmpl.min, max: tmpl.max }, ref && ref.it.sets, { n, rir: 2, deload: !!m && C.isDeload(m, week), trigger: S.settings.trigger, dropBelow: S.settings.dropBelow, inc: ex.inc, rec, load: L, bw, cross: !prev && !!other });
+    // carry set types forward by position (e.g. last set as a drop set); drop/myo sets keep last week's numbers.
+    // A different-machine set (X) is a one-off and comes back as a normal working set.
     const pw = prev ? prev.it.sets.filter(x => x.done && x.t !== 'W') : [];
-    return { exId, pid: tmpl.pid || null, min: tmpl.min, max: tmpl.max, mode: sg.mode, from: sg.from, to: sg.to, base: tmpl.sets, note: '',
+    return { exId, pid: tmpl.pid || null, min: tmpl.min, max: tmpl.max, mode: sg.mode, from: sg.from, to: sg.to, cross: !prev && !!other, rng: !!sg.cross, base: tmpl.sets, note: '',
       rec: rec ? { w: rec.w, reps: rec.reps, n: rec.n } : null,
       prev: prev ? setStr(prev.it.sets) : other ? setStr(other.it.sets) : '',
       prevFrom: !prev && other ? other.s.name : '',
       // last comparable performance, for the week-over-week arrow (slot = same workout slot)
-      last: ref ? { t: ref.s.start, name: ref.s.name, slot: !!prev, bw: bwAt(ref.s.start), sets: ref.it.sets.filter(x => x.done && x.t !== 'W').map(x => ({ w: x.w, r: x.r, rir: x.rir, t: x.t || '' })) } : null,
+      last: ref ? { t: ref.s.start, name: ref.s.name, slot: !!prev, bw: bwAt(ref.s.start), sets: ref.it.sets.filter(x => x.done && x.t !== 'W' && x.t !== 'X').map(x => ({ w: x.w, r: x.r, rir: x.rir, t: x.t || '' })) } : null,
       rest: Number.isFinite(tmpl.rest) && tmpl.rest > 0 ? tmpl.rest : undefined,
       sets: sg.sets.map((st, j) => {
-        const t = (pw[j] && pw[j].t) || '', keep = (t === 'D' || t === 'M') && sg.mode !== 'deload';
+        const t = (pw[j] && pw[j].t !== 'X' && pw[j].t) || '', keep = (t === 'D' || t === 'M') && sg.mode !== 'deload';
         return { w: keep ? pw[j].w : st.w, r: keep ? pw[j].r : st.r, rir: '', done: false, t };
       }) };
   }
@@ -212,7 +217,7 @@
     const ex = EX[it.exId]; if (!ex || !it.last || !it.last.sets.length) return null;
     const L = loadOf(ex);
     const prev = C.perfSummary(it.last.sets, { mode: L, bw: it.last.bw });
-    const cur = C.perfSummary(it.sets.filter(x => x.done), { mode: L, bw: curBW() });
+    const cur = C.perfSummary(it.sets.filter(x => x.done && x.t !== 'X'), { mode: L, bw: curBW() });   // other-machine loads don't compare
     return { prev, cur, cmp: cur.n ? C.wowCompare(prev, cur) : null };
   }
   const ARW = { up: '▲', flat: '▶', down: '▼' };
@@ -224,6 +229,7 @@
   function wowPill(it, i) {
     const ex = EX[it.exId]; if (!ex) return '';
     const w = wowOf(it), tap = `onclick="event.stopPropagation();G.wowOpen(${i})"`;
+    if (it.sets.some(x => x.t === 'X') && !(w && w.cmp)) return `<span class="wow plan new" ${tap}>other machine</span>`;
     if (w && w.cmp) return `<span class="wow ${w.cmp.dir}" ${tap} title="vs ${esc(lastLbl(it.last))}">${ARW[w.cmp.dir]} ${cmpTxt(w.cmp)}</span>`;
     const asst = loadOf(ex) === 'assist', d = Math.abs((+it.to || 0) - (+it.from || 0));
     if (it.mode === 'up') return `<span class="wow plan up" ${tap}>▲ ${asst ? '−' + fw(d) + ' assist' : '+' + fw(d) + ' ' + Shell.uW()}</span>`;
@@ -403,7 +409,7 @@
           <input id="i_${i}_${j}" type="number" inputmode="numeric" min="0" max="10" value="${st.rir === '' || st.rir == null ? '' : st.rir}" placeholder="${st.t === 'W' ? '' : '–'}" onfocus="Shell.fzIn(this)" onblur="Shell.fzOut(this)" oninput="G.sv(${i},${j},'rir',this.value)">
           <button class="chk" onclick="G.chk(${i},${j})">${st.done ? '✓' : '○'}</button></div>`;
       });
-      h += `<div class="row" style="margin-top:10px;gap:6px"><button class="sm" onclick="G.addSet(${i})">+ Set</button><button class="sm ghost" onclick="G.rmSet(${i})">− Set</button><input style="min-height:34px;padding:6px 10px;font-size:13px" placeholder="Exercise note…" value="${esc(it.note)}" oninput="G.note(${i},this.value)"></div></div>`;
+      h += `<div class="row" style="margin-top:10px;gap:6px"><button class="sm" onclick="G.addSet(${i})">+ Set</button><button class="sm ghost" onclick="G.rmSet(${i})">− Set</button><input style="min-height:34px;padding:6px 10px;font-size:13px" placeholder="Exercise note…" value="${esc(it.note)}" oninput="G.note(${i},this.value)"></div>${mvFeedbackHTML(i)}</div>`;
     });
     close();
     if (!a.items.length) h += `<div class="card" style="text-align:center;padding:28px 16px"><b style="font-size:16px">Blank canvas.</b><div class="sm mut" style="margin:4px 0 16px">Add your first exercise and get after it.</div><button class="pri" onclick="G.sAdd()">+ Add exercise</button></div>`;
@@ -438,6 +444,29 @@
     const ch = C.distributeSets(copy, delta, fbRoom(m, mu, items), C.fbPrefs(f, items));
     return { delta, weekly, changes: ch.map(c => ({ name: EX[items[c.i].exId].name, from: c.from, to: c.to })), capped: delta > 0 && !ch.length };
   }
+  const fbQ = (k, val, act) => `<div class="fb-q"><div class="xs mut">${C.FB_Q[k].label}</div><div class="fb-opts">${C.FB_Q[k].opts.map(([v, l]) => `<button class="chip ${val === v ? 'sel' : ''}" onclick="${act(v)}">${l}</button>`).join('')}</div></div>`;
+  /** Pump + joint pain for one movement, shown under it once its last set is checked off (they also feed
+   * that movement's personal rating). Collapses to one line once answered; tap to change. Same rules as
+   * the muscle questions: mesocycle workouts outside deload, muscles in today's plan, not skipped. */
+  function mvFeedbackHTML(i) {
+    const a = S.active, it = a.items[i], ex = it && EX[it.exId], m = S.mesos.find(x => x.id === a.mesoId);
+    if (!ex || !m || C.isDeload(m, a.week)) return '';
+    const mu = ex.muscle, f = (a.fb || {})[mu];
+    if ((f && f.skip) || !fbTargets(mu).items.length) return '';
+    // a movement listed twice is asked about once, under its last card
+    const same = a.items.map((x, k) => x.exId === it.exId ? k : -1).filter(k => k >= 0);
+    if (same[same.length - 1] !== i) return '';
+    const mv = (f && f.mv && f.mv[it.exId]) || {}, answered = !!(mv.pump && mv.joint);
+    const sets = same.flatMap(k => a.items[k].sets.filter(st => st.t !== 'W'));
+    if (!answered && !mv.pump && !mv.joint && !(sets.length && sets.every(st => st.done))) return '';
+    const key = mu + '|' + it.exId;
+    if (answered && ui.mvOpen !== key) {
+      const lbl = (k) => (C.FB_Q[k].opts.find(o => o[0] === mv[k]) || [])[1] || '';
+      return `<div class="mvfb mvfb-min"><span class="xs mut sp">✓ Pump <b style="color:var(--tx2)">${esc(lbl('pump'))}</b> · Joint pain <b style="color:var(--tx2)">${esc(lbl('joint'))}</b></span><button class="sm ghost" onclick="G.mvOpen('${esc(key)}')">Edit</button></div>`;
+    }
+    return `<div class="mvfb"><div class="row"><b class="sm sp">How did ${esc(ex.name)} feel?</b><button class="sm ghost" onclick="G.fbSkip('${esc(mu)}',true)">Skip ${esc(mu)}</button></div>`
+      + C.FB_MV.map(k => fbQ(k, mv[k], v => `G.fbm('${esc(mu)}','${esc(it.exId)}','${k}','${v}')`)).join('') + '</div>';
+  }
   function feedbackHTML(mu) {
     const a = S.active, m = S.mesos.find(x => x.id === a.mesoId);
     if (!m || C.isDeload(m, a.week) || !fbTargets(mu).items.length) return '';
@@ -452,17 +481,12 @@
       const pv = fbPreview(mu), net = pv ? pv.changes.reduce((x, c) => x + c.to - c.from, 0) : 0;
       return `<div class="fb fb-min"><span class="xs mut sp">✓ ${esc(mu)} rated${pv ? ` · <b class="num" style="color:var(--tx2)">${net > 0 ? '+' + net : net < 0 ? net : '±0'} set${Math.abs(net) === 1 ? '' : 's'}</b> next week` : ''}</span><button class="sm ghost" onclick="G.fbOpen('${esc(mu)}')">Edit</button></div>`;
     }
-    let h = `<div class="fb"><div class="row" style="margin-bottom:4px"><b class="sm sp">How did ${esc(mu)} feel?</b><button class="sm ghost" onclick="G.fbSkip('${esc(mu)}',true)">Skip</button></div>`;
-    const q = (k, val, act) => `<div class="fb-q"><div class="xs mut">${C.FB_Q[k].label}</div><div class="fb-opts">${C.FB_Q[k].opts.map(([v, l]) => `<button class="chip ${val === v ? 'sel' : ''}" onclick="${act(v)}">${l}</button>`).join('')}</div></div>`;
-    // pump + joint pain per movement (they also feed that movement's personal rating)
-    ids.forEach(id => {
-      const mv = (cur.mv && cur.mv[id]) || {};
-      h += `<div class="fb-mv"><div class="xs" style="font-weight:600;color:var(--tx2);margin-top:8px">${esc(EX[id].name)}</div>`
-        + C.FB_MV.map(k => q(k, mv[k], v => `G.fbm('${esc(mu)}','${esc(id)}','${k}','${v}')`)).join('') + '</div>';
-    });
+    let h = `<div class="fb"><div class="row" style="margin-bottom:4px"><b class="sm sp">How did ${esc(mu)} feel overall?</b><button class="sm ghost" onclick="G.fbSkip('${esc(mu)}',true)">Skip</button></div>`;
+    // pump + joint pain are asked on each movement as soon as its last set is checked (mvFeedbackHTML)
+    const miss = ids.filter(id => !(cur.mv && cur.mv[id] && cur.mv[id].pump && cur.mv[id].joint));
+    if (miss.length) h += `<div class="xs" style="color:var(--warn);margin-top:2px">Rate pump and joint pain on ${esc(miss.map(id => EX[id] ? EX[id].name : 'each movement').join(', '))} above.</div>`;
     // soreness + workload for the muscle as a whole
-    h += `<div class="xs" style="font-weight:600;color:var(--tx2);margin-top:12px">${esc(mu)} overall</div>`
-      + C.FB_MU.map(k => q(k, cur[k], v => `G.fb('${esc(mu)}','${k}','${v}')`)).join('');
+    h += C.FB_MU.map(k => fbQ(k, cur[k], v => `G.fb('${esc(mu)}','${k}','${v}')`)).join('');
     const pv = fbPreview(mu);
     if (pv) {
       const txt = pv.weekly ? `${esc(mu)} already gained a set this week — holding.` : pv.capped ? `${esc(mu)} is at its session, weekly or workout-size limit — holding sets.`
@@ -877,7 +901,7 @@
     if (q.type === 'finishAsk') return finishAskHTML(q);
     if (q.type === 'stype') {
       const it = S.active && S.active.items[q.i], st = it && it.sets[q.j]; if (!st) return '';
-      const sub = { '': 'Counts toward volume and drives progression', W: 'Not counted in volume, progression or 1RM', D: 'Counts toward volume; no rest timer; no progression', M: 'Counts toward volume; short rest; no progression', F: 'Taken to failure (0 RIR); drives progression' };
+      const sub = { '': 'Counts toward volume and drives progression', W: 'Not counted in volume, progression or 1RM', D: 'Counts toward volume; no rest timer; no progression', M: 'Counts toward volume; short rest; no progression', F: 'Taken to failure (0 RIR); drives progression', X: 'Another machine or station than usual. Counts toward volume; skipped for progression and 1RM, so next time builds on your other history' };
       return `<div class="modal" onclick="if(event.target===this)G.closeModal()"><div class="sheet"><div class="xs mut" style="text-transform:uppercase;letter-spacing:.08em;margin:0 2px 8px">${esc(EX[it.exId].name)} · set ${q.j + 1}</div>
         <div class="menu">${Object.entries(C.SET_TYPES).map(([k, l]) => `<button class="mi ${(st.t || '') === k ? 'on' : ''}" onclick="G.stSet(${q.i},${q.j},'${k}')"><span class="mi-ic st-ic t-${k || 'N'}">${k || '#'}</span><span class="sp" style="text-align:left">${l}<span class="xs mut" style="display:block;font-weight:400;margin-top:1px">${sub[k]}</span></span></button>`).join('')}</div>
         <button class="ghost" style="width:100%;margin-top:8px" onclick="G.closeModal()">Cancel</button></div></div>`;
@@ -992,14 +1016,14 @@
     const it = S.active && S.active.items[i], ex = it && EX[it.exId]; if (!ex) return '';
     const L = loadOf(ex), asst = L === 'assist', bw = curBW(), pre = asst ? 'assist ' : L === 'bw' ? '+' : '';
     const ar = (from, to) => asst ? `Assist ${fw(from)} → ${fw(to)}` : `${fw(from)} → ${fw(to)}`;
-    const badge = { new: '<span class="badge hd">New — enter weight</span>', rec: `<span class="badge rc num">2 RIR rec · ${pre}${fw(it.to)} × ${it.rec ? it.rec.reps : it.min}</span>`, up: `<span class="badge up num">↑ ${ar(it.from, it.to)} · range exceeded</span>`, hold: '<span class="badge hd">Beat last week</span>', down: `<span class="badge dn num">↓ ${ar(it.from, it.to)}</span>`, deload: '<span class="badge dl">Deload</span>' }[it.mode] || '';
+    const badge = { new: '<span class="badge hd">New — enter weight</span>', rec: `<span class="badge rc num">2 RIR rec · ${pre}${fw(it.to)} × ${it.rec ? it.rec.reps : it.min}</span>`, up: `<span class="badge up num">↑ ${ar(it.from, it.to)} · ${it.rng ? 'set for this rep range' : 'range exceeded'}</span>`, hold: `<span class="badge hd">${it.cross ? 'Beat last session' : 'Beat last week'}</span>`, down: `<span class="badge dn num">↓ ${ar(it.from, it.to)}${it.rng ? ' · set for this rep range' : ''}</span>`, deload: '<span class="badge dl">Deload</span>' }[it.mode] || '';
     const recLine = it.rec && it.mode !== 'rec' ? `<span class="xs mut num">2 RIR rec: ${pre}${fw(it.rec.w)} × ${it.rec.reps}</span>` : '';
     const recSrc = it.rec ? `<span class="xs dim num">from last ${it.rec.n} session${it.rec.n === 1 ? '' : 's'}</span>` : '';
     const kv = (k, v) => `<div class="ex-kv"><span class="xs mut">${k}</span><b class="num">${v}</b></div>`;
     // history: newest first, best e1RM on load actually moved
     const hist = instances(it.exId, 30).map(x => {
       const work = x.sets.filter(st => st.t !== 'W');
-      const e1 = Math.round(Math.max(0, ...work.filter(st => st.t !== 'D' && st.t !== 'M').map(st => C.e1rm(C.effW(st.w, L, bwAt(x.s.start)), st.r))) || 0);
+      const e1 = Math.round(Math.max(0, ...work.filter(C.isWork).map(st => C.e1rm(C.effW(st.w, L, bwAt(x.s.start)), st.r))) || 0);
       return { s: x.s, str: setStr(x.sets), e1, n: work.length };
     });
     const best = Math.max(0, ...hist.map(x => x.e1));
@@ -1101,6 +1125,8 @@
       off: (it, ex) => loadOf(ex) !== 'ext' ? 'Not used on bodyweight or assisted lifts' : null },
     { icon: ICONS.clock, label: 'Rest timer', act: 'G.restAsk',
       sub: (it, ex) => Number.isFinite(it.rest) ? mmss(it.rest) + ' (this workout)' : Number.isFinite(ex.rest) ? mmss(ex.rest) + ' for this exercise' : mmss(S.settings.rest) + ' (default)' },
+    { icon: ICONS.swap, label: 'Different machine today', act: 'G.otherMachine',
+      sub: (it) => it.sets.some(x => x.t === 'X') ? 'On: tap to go back to your usual machine' : 'Another brand or station: counts as volume, not used for progression' },
     { icon: ICONS.trash, label: 'Skip / remove movement', sub: 'Drop it from today, or from the mesocycle', cls: 'bad', act: 'G.rmAsk' },
   ];
   /** The mesocycle plan slot a session item came from. */
@@ -1241,15 +1267,24 @@
   function aiImpHTML() {
     const st = ui.aiimp, close = `<button class="ico ghost" aria-label="Close" onclick="G.aiImpClose()">✕</button>`;
     const head = (t) => `<div class="modal" onclick="if(event.target===this)G.aiImpClose()"><div class="sheet"><div class="row" style="margin-bottom:6px"><h1 class="sp" style="font-size:20px;margin:0">${t}</h1>${close}</div>`;
-    if (st.step === 'paste') return head('Import program from AI')
-      + `<div class="sm mut" style="margin-bottom:10px">Copy the AI's whole reply (or just the <span class="num">opencoach</span> code block) and paste it here.</div>
+    if (st.step === 'paste') return head('Import AI reply')
+      + `<div class="sm mut" style="margin-bottom:10px">Copy the AI's whole reply and paste it here. Its <span class="num">opencoach-notes</span> block (takeaways, photo review) goes to Notes from coach; an <span class="num">opencoach</span> program block opens for review.</div>
         <textarea id="aiimp_t" rows="9" placeholder="Paste the AI reply…" style="font-size:12px;font-family:ui-monospace,Menlo,monospace" oninput="G.aiImpText(this.value)">${esc(st.text || '')}</textarea>
         ${st.err ? `<div class="sm" style="color:var(--bad);margin-top:8px">${esc(st.err)}</div>` : ''}
-        <div class="g2" style="margin-top:10px"><button onclick="G.aiImpPaste()">Paste from clipboard</button><button class="pri" onclick="G.aiImpRead()">Read program</button></div></div></div>`;
+        <div class="g2" style="margin-top:10px"><button onclick="G.aiImpPaste()">Paste from clipboard</button><button class="pri" onclick="G.aiImpRead()">Import</button></div></div></div>`;
+    if (st.step === 'notes') {
+      const n = st.notes, p = n.photo;
+      return head('Coach notes saved')
+        + `<div class="card" style="margin-bottom:10px">${n.notes.length ? `<ul class="sm" style="margin:0 0 0 18px;padding:0">${n.notes.map(x => `<li style="margin-top:3px">${esc(x)}</li>`).join('')}</ul>` : ''}
+          ${p ? `<div class="xs" style="margin-top:${n.notes.length ? 8 : 0}px"><b>Photo review saved</b>${p.bf ? ' · body fat ' + esc(p.bf) : ''}${p.lagging && p.lagging.length ? ' · lagging: ' + esc(p.lagging.join(', ')) : ''}</div>` : ''}</div>
+        <div class="xs mut">No program in this reply, so nothing else changes. These notes go out with your next summaries so the AI can build on them.</div>
+        <div class="g2" style="margin-top:12px"><button onclick="G.aiImpClose();Shell.coachOpen()">Notes from coach</button><button class="pri" onclick="G.aiImpClose()">Done</button></div></div></div>`;
+    }
     const r = st.res, p = r.plan, items = p.days.flatMap((d, di) => d.items.map((it, ii) => ({ it, di, ii, day: d.name })));
     const un = items.filter(x => !x.it.exId), fz = items.filter(x => x.it.exId && x.it.fuzzy), sets = items.reduce((a, x) => a + (x.it.exId ? x.it.sets : 0), 0);
     const m = activeMeso(), pr = Object.keys(p.prio).filter(k => p.prio[k] === 'P');
     let h = head('Review AI program');
+    if (st.notes) h += `<div class="card notice xs" style="margin-bottom:10px;padding:9px 11px">✓ Coach notes saved${st.notes.photo ? ', with the photo review' : ''}: see <b>Notes from coach</b> on More.</div>`;
     h += `<div class="card" style="margin-bottom:10px"><b>${esc(p.name)}</b><div class="xs mut num" style="margin-top:3px">${p.days.length} day${p.days.length === 1 ? '' : 's'}/week · ${p.weeks} weeks${p.deload ? ' incl. deload' : ''} · ${sets} sets/week${pr.length ? ' · Priority: ' + esc(pr.join(', ')) : ''}</div>
       <div class="xs mut" style="margin-top:6px">${p.days.map(d => `${esc(d.name)} (${d.items.filter(i => i.exId).reduce((a, i) => a + i.sets, 0)})`).join(' · ')}</div></div>`;
     if (un.length) h += `<h2 style="margin-top:4px">Not in your library (${un.length})</h2><div class="card">${un.map(x => `<div class="row" style="padding:7px 0;border-bottom:1px solid var(--line)"><span class="sp sm">${esc(x.it.name)}<span class="xs mut" style="display:block">${esc(x.day)} · ${x.it.sets} x ${x.it.min}-${x.it.max}${x.it.muscle ? ' · ' + esc(x.it.muscle) : ''}</span></span><button class="sm" onclick="G.aiImpPick(${x.di},${x.ii})">Pick</button><button class="sm ghost bad" onclick="G.aiImpDrop(${x.di},${x.ii})">Drop</button></div>`).join('')}
@@ -1287,6 +1322,26 @@
     return d;
   }
 
+  // ---------- rep target follows the weight ----------
+  /* Editing a set's weight re-solves its reps at the same effort as the plan (Epley at 2 RIR, load moved):
+     plan 200 × 8, type 210 → 6. The anchor is taken before the first keystroke, so typing "2", "21", "210"
+     never compounds. Only open working / failure sets; typed reps become the new anchor. */
+  const autoReps = (s) => !s.done && (!s.t || s.t === 'F');
+  function pinAnchor(it, s) {
+    if (s.a || !autoReps(s)) return;
+    if (+s.w > 0 && +s.r > 0) { s.a = { w: +s.w, r: +s.r }; return; }
+    // no planned weight yet (new movement): fall back to the 2-RIR recommendation, then the last top set
+    if (it.rec && it.rec.w > 0) { s.a = { w: it.rec.w, r: it.rec.reps }; return; }
+    const top = it.last && C.perfSummary(it.last.sets, { mode: loadOf(EX[it.exId]), bw: it.last.bw }).top;
+    if (top && top.w > 0 && top.r > 0) s.a = { w: top.w, r: top.r };
+  }
+  function reRep(i, k) {
+    const it = S.active.items[i], s = it.sets[k]; if (!s || !s.a || !autoReps(s)) return;
+    const r = C.repsFor(s.a.w, s.a.r, s.w, { mode: loadOf(EX[it.exId]), bw: curBW(), rir: Number.isFinite(s.rir) ? s.rir : s.t === 'F' ? 0 : 2 });
+    if (r == null || r === s.r) return;
+    s.r = r; const el = document.getElementById(`r_${i}_${k}`); if (el) { el.value = r; el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
+  }
+
   // ---------- render (the shell draws the page; this module supplies its views) ----------
   function render() { Shell.render(); }
   const VIEWS = { train: () => viewTrain(), meso: () => viewMeso(), prog: () => viewProg() };
@@ -1310,8 +1365,14 @@
       save(); lock(); render(); window.scrollTo(0, 0);
     },
     sv(i, j, f, v) {
-      const set = S.active.items[i].sets[j], old = set[f]; set[f] = f === 'w' ? fromDisp(v) : num(v);
-      if (f === 'w') S.active.items[i].sets.forEach((s, k) => { if (k > j && !s.done && (s.w === '' || s.w === old)) { s.w = set.w; const el = document.getElementById(`w_${i}_${k}`); if (el) el.value = fw(set.w); } });
+      const it = S.active.items[i], set = it.sets[j], old = set[f];
+      if (f === 'w') pinAnchor(it, set);
+      set[f] = f === 'w' ? fromDisp(v) : num(v);
+      if (f === 'r') delete set.a;   // reps typed by hand: that's the target now (and the new anchor if the weight changes again)
+      if (f === 'w') {
+        reRep(i, j);
+        it.sets.forEach((s, k) => { if (k > j && !s.done && (s.w === '' || s.w === old)) { pinAnchor(it, s); s.w = set.w; const el = document.getElementById(`w_${i}_${k}`); if (el) el.value = fw(set.w); reRep(i, k); } });
+      }
       save();
     },
     chk(i, j) {
@@ -1338,7 +1399,21 @@
     addSet(i) { const it = S.active.items[i], l = [...it.sets].reverse().find(x => x.t !== 'W') || it.sets[it.sets.length - 1] || { w: '', r: it.min }; it.sets.push({ w: l.w, r: l.r, rir: '', done: false, t: '' }); save(); render(); },
     // --- set types
     stAsk(i, j) { ui.modal = { type: 'stype', i, j }; render(); },
-    stSet(i, j, t) { const st = S.active.items[i].sets[j]; st.t = t; if (t === 'F' && st.rir === '') st.rir = 0; ui.modal = null; save(); render(); },
+    stSet(i, j, t) {
+      const it = S.active.items[i], st = it.sets[j]; ui.modal = null;
+      // a different machine usually means the whole movement: mark every working set still open (or this one)
+      if (t === 'X' && st.t !== 'X') {
+        let n = 0; it.sets.forEach((x, k) => { if (k === j || (!x.done && (!x.t || x.t === 'F'))) { x.t = 'X'; n++; } });
+        save(); render(); if (n > 1) toast(n + ' sets set to Different machine'); return;
+      }
+      st.t = t; if (t === 'F' && st.rir === '') st.rir = 0; save(); render();
+    },
+    /** ⋯ → Different machine today: toggles every non-warm-up set of this movement */
+    otherMachine(i) {
+      const it = S.active.items[i], on = !it.sets.some(x => x.t === 'X');
+      it.sets.forEach(x => { if (on ? (x.t !== 'W' && x.t !== 'D' && x.t !== 'M') : x.t === 'X') x.t = on ? 'X' : ''; });
+      ui.modal = null; save(); render(); toast(on ? 'Different machine: counts as volume, skipped for progression' : 'Back to your usual machine');
+    },
     // --- warm-ups: replaces any unchecked warm-up sets with a fresh ramp to the first working set
     warm(i) {
       const it = S.active.items[i], ex = EX[it.exId];
@@ -1364,8 +1439,10 @@
       const a = S.active; a.fb = a.fb || {};
       const f = a.fb[mu] = Object.assign({}, a.fb[mu]); delete f.skip;
       f.mv = Object.assign({}, f.mv); f.mv[exId] = Object.assign({}, f.mv[exId], { [k]: v });
+      if (f.mv[exId].pump && f.mv[exId].joint && ui.mvOpen === mu + '|' + exId) ui.mvOpen = null;  // both in: fold it away
       save(); render();
     },
+    mvOpen(key) { ui.mvOpen = key; render(); },
     fb(mu, k, v) { const a = S.active; a.fb = a.fb || {}; const f = a.fb[mu] = Object.assign({}, a.fb[mu], { [k]: v }); delete f.skip; save(); render(); },
     fbDone(mu) { const f = S.active && (S.active.fb || {})[mu]; if (f) { f.closed = true; save(); render(); } },
     fbOpen(mu) { const f = S.active && (S.active.fb || {})[mu]; if (f) { delete f.closed; save(); render(); } },
@@ -1412,7 +1489,7 @@
       });
       a.bw = curBW() || undefined; a.end = Date.now();
       const summary = buildSummary(a, fbNet);
-      a.items.forEach(it => { it.sets = it.sets.filter(s => s.done); delete it.last; delete it.wowHit; }); // `last` is a copy of older history
+      a.items.forEach(it => { it.sets = it.sets.filter(s => s.done); it.sets.forEach(s => delete s.a); delete it.last; delete it.wowHit; }); // `last` is a copy of older history
       a.items = a.items.filter(it => it.sets.length);
       S.sessions.push(a); S.active = null; stopTimer(); if (window.Native) window.Native.keepAwake(false); try { wake && wake.release(); } catch (e) { }
       ui.modal = { type: 'summary', data: summary };
@@ -1536,8 +1613,13 @@
     },
     aiImpRead() {
       const st = ui.aiimp, el = $('#aiimp_t'), t = (el && el.value) || st.text; st.text = t;
+      // notes first (saved straight away; the same reply twice is kept once), then any program block
+      st.notes = Shell.aiNotesImport ? Shell.aiNotesImport(t) : null;
       const ex = C.extractProgramBlock(t);
-      if (ex.error) { st.err = ex.error; render(); return; }
+      if (ex.error) {
+        if (st.notes) { st.step = 'notes'; st.err = ''; render(); return; }
+        st.err = /No program block/.test(ex.error) ? 'Nothing to import: no opencoach-notes or opencoach block found. Ask the AI to end its answer with them.' : ex.error; render(); return;
+      }
       const res = C.parseProgram(ex.obj, S.exercises);
       if (!res.plan.days.length) { st.err = 'The program block has no days with exercises.'; render(); return; }
       st.res = res; st.step = 'review'; st.err = ''; render();
