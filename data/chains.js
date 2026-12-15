@@ -106,6 +106,52 @@
         '1% Milk|1 carton|213|90|2|10|7|0|105',
       ],
     },
+    {
+      // Chipotle publishes per-ingredient values (you build the meal). Ounce portions → grams (1 oz = 28.35 g);
+      // tortilla weights aren't published, so those grams are estimates (only the per-gram scale depends on them).
+      // The "typical" bowls/burritos are sums of the listed ingredients: protein, white rice, black beans, fresh tomato salsa, cheese.
+      id: 'cmg', name: 'Chipotle', url: 'https://chipotle.com/content/dam/chipotle/menu/nutrition/paper-menu-standard-no-pricing120221-us.pdf', verified: '2026-12-14',
+      items: [
+        // Typical builds (most-ordered first)
+        'Chicken Burrito Bowl (typical)|1 bowl|480|655|20.5|67|50|9|1610',
+        'Chicken Burrito (typical)|1 burrito|582|975|29.5|117|58|12|2210',
+        'Steak Burrito Bowl (typical)|1 bowl|480|625|19.5|68|39|10|1630',
+        'Steak Burrito (typical)|1 burrito|582|945|28.5|118|47|13|2230',
+        // Proteins
+        'Chicken|4 oz|113|180|7|0|32|0|310',
+        'Steak|4 oz|113|150|6|1|21|1|330',
+        'Barbacoa|4 oz|113|170|7|2|24|1|530',
+        'Carnitas|4 oz|113|210|12|0|23|0|450',
+        'Sofritas|4 oz|113|150|10|9|8|3|560',
+        // Bases
+        'Cilantro-Lime White Rice|4 oz|113|210|4|40|4|1|350',
+        'Cilantro-Lime Brown Rice|4 oz|113|210|6|36|4|2|190',
+        'Black Beans|4 oz|113|130|1.5|22|8|7|210',
+        'Pinto Beans|4 oz|113|130|1.5|21|8|8|210',
+        'Fajita Veggies|2 oz|57|20|0|5|1|1|150',
+        'Supergreens Salad Mix|3 oz|85|15|0|3|1|2|15',
+        'Romaine Lettuce (tacos)|1 oz|28|5|0|1|0|1|0',
+        'Flour Tortilla (burrito)|1 tortilla|102|320|9|50|8|3|600',
+        'Flour Tortilla (taco)|1 tortilla|26|80|2.5|13|2|0|160',
+        'Crispy Corn Tortilla (taco)|1 shell|14|70|3|10|1|1|0',
+        // Salsas & toppings
+        'Fresh Tomato Salsa|4 oz|113|25|0|4|0|1|550',
+        'Roasted Chili-Corn Salsa|4 oz|113|80|1.5|16|3|3|330',
+        'Tomatillo-Green Chili Salsa|2 fl oz|57|15|0|4|0|0|260',
+        'Tomatillo-Red Chili Salsa|2 fl oz|57|30|0|4|0|1|500',
+        'Sour Cream|2 oz|57|110|9|2|2|0|30',
+        'Cheese|1 oz|28|110|8|1|6|0|190',
+        'Guacamole|4 oz|113|230|22|8|2|6|370',
+        'Queso Blanco|2 oz (entrée)|57|120|9|4|5|0|250',
+        // Sides
+        'Chips|regular|113|540|25|73|7|7|390',
+        'Chips|large|170|810|38|110|11|11|590',
+        'Guacamole|large side, 8 oz|227|460|44|16|4|12|740',
+        'Queso Blanco|side, 4 oz|113|240|18|7|10|0|490',
+        'Queso Blanco|large side, 8 oz|227|480|37|14|20|0|980',
+        'Chipotle-Honey Vinaigrette|2 fl oz|57|220|16|18|1|1|850',
+      ],
+    },
   ];
   if (typeof module !== 'undefined' && module.exports) module.exports = CHAINS; else root.CHAIN_MENUS = CHAINS;
 })(typeof window !== 'undefined' ? window : globalThis);

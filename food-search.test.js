@@ -71,3 +71,29 @@ test('boosts lift the user\'s own foods, empty queries return nothing', () => {
   assert.deepEqual(FS.search(idx, '   '), []);
   assert.deepEqual(FS.search(idx, 'the and with'), []);
 });
+
+test('a bare chain name lists that chain\'s menu first, most-ordered items on top', () => {
+  const ix = FS.catalogIndex(chain, FS.bundleFoods({ source: 'OpenNutrition', rows: [
+    ['fd_9', 'Chipotle Mayo', '', 'everyday', 680, 1, 2, 75, 0, 600, 15, '1 tbsp'],
+    ['fd_10', 'Chipotle Peppers in Adobo', '', 'everyday', 50, 2, 9, 1, 4, 900, 28, '1 oz'],
+  ] }));
+  const top = FS.search(ix, 'chipotle', { limit: 6 }).map(h => h.f.name);
+  assert.ok(top.slice(0, 4).every(n => /\(Chipotle\)$/.test(n)), top.join(' / '));
+  assert.match(top[0], /^Chicken Burrito Bowl/);
+  assert.equal(FS.norm('Chipotle Mexican Grill'), 'chipotle');
+});
+
+test('"chipotle chicken" and "chipotle steak bowl" find the menu items', () => {
+  assert.ok(/\(Chipotle\)$/.test(names('chipotle chicken')[0]), names('chipotle chicken').join(' / '));
+  assert.match(names('chipotle steak bowl')[0], /^Steak Burrito Bowl/);
+  assert.match(names('chipotle guac')[0], /^Guacamole/);
+});
+
+test('everyday staples outrank obscure entries on a generic word', () => {
+  const ix = FS.catalogIndex(FS.bundleFoods({ source: 'OpenNutrition', rows: [
+    ['c1', 'Chicken Liver Pate', '', 'prepared', 200, 10, 3, 16, 0, 500, 30, '2 tbsp'],
+    ['c2', 'Chicken Breast', '', 'everyday', 165, 31, 0, 3.6, 0, 74, 100, '100 g'],
+    ['c3', 'Chicken Gizzards', '', 'everyday', 150, 30, 0, 3, 0, 60, 100, '100 g'],
+  ] }));
+  assert.equal(FS.search(ix, 'chicken')[0].f.name, 'Chicken Breast');
+});

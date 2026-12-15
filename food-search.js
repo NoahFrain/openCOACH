@@ -47,6 +47,8 @@
     [/\bbojangle ?s?\b/g, 'bojangles'],
     [/\bchurch ?s chicken\b/g, 'churchs'],
     [/\bpublix( deli)?\b/g, 'publix'],
+    [/\bchipotle mexican grill\b/g, 'chipotle'],
+    [/\bqdoba( mexican eats)?\b/g, 'qdoba'],
   ];
   // Words that carry no meaning in a food search. ("a" goes only after aliases, so "chick fil a" survives.)
   const STOP = new Set(['and', 'with', 'w', 'the', 'of', 'a', 'an', 'in', 'on', 'for', 'or', 'from', 'style']);
@@ -102,6 +104,7 @@
    * opts.text(f)   extra text to match (alternate names, brand) — not shown
    * opts.brand(f)  brand/chain name; a query word that hits it ranks higher
    * opts.boost(f)  number added to every hit's score (favorites, history, source priority)
+   * opts.pop(f, nameToks)  popularity: how commonly the food is eaten, also added to the score
    */
   function makeIndex(foods, opts) {
     const o = opts || {};
@@ -111,8 +114,25 @@
       const all = [...new Set(tokens(f.name).concat(extra, brand))];
       // ranking looks at the item itself: no "(Chick-fil-A)", no ", 8 ct", so sizes and brand don't count as clutter
       const nameToks = tokens(f.item || f.name).filter(t => !brand.includes(t));
-      return { f, toks: all, nameToks, brand: new Set(brand), sq: all.join(''), lead: nameToks.join(' '), boost: o.boost ? (+o.boost(f) || 0) : 0 };
+      const boost = (o.boost ? (+o.boost(f) || 0) : 0) + (o.pop ? (+o.pop(f, nameToks) || 0) : 0);
+      return { f, toks: all, nameToks, brand: new Set(brand), sq: all.join(''), lead: nameToks.join(' '), boost };
     });
+  }
+
+  /* What people actually log most, so a bare "chicken" or "rice" puts the everyday version first.
+     A catalog food gets the boost when its own name holds every word of one of these and at most 3 more
+     ("Grilled Chicken Breast" yes; "Chicken, broilers or fryers, breast, meat only, cooked, roasted" no). */
+  const COMMON = ['chicken breast', 'chicken thigh', 'ground beef', 'ground turkey', 'steak', 'salmon', 'tuna', 'shrimp', 'tilapia', 'cod',
+    'egg', 'egg white', 'bacon', 'turkey breast', 'ham', 'pork chop', 'pork tenderloin', 'sausage',
+    'white rice', 'brown rice', 'jasmine rice', 'oatmeal', 'oats', 'pasta', 'spaghetti', 'bread', 'whole wheat bread', 'bagel', 'english muffin', 'tortilla', 'potato', 'sweet potato', 'quinoa', 'cereal', 'granola', 'pancake', 'waffle',
+    'banana', 'apple', 'orange', 'strawberry', 'blueberry', 'grape', 'avocado', 'pineapple', 'mango', 'watermelon',
+    'broccoli', 'spinach', 'carrot', 'green bean', 'asparagus', 'salad', 'lettuce', 'tomato', 'onion', 'bell pepper', 'cucumber', 'corn', 'mixed vegetable',
+    'milk', 'whole milk', 'skim milk', 'almond milk', 'greek yogurt', 'yogurt', 'cottage cheese', 'cheddar cheese', 'mozzarella', 'cheese', 'butter', 'cream cheese',
+    'peanut butter', 'almond', 'walnut', 'cashew', 'olive oil', 'black bean', 'pinto bean', 'chickpea', 'lentil', 'hummus', 'tofu',
+    'protein shake', 'whey protein', 'protein bar', 'coffee', 'orange juice', 'honey', 'pizza', 'hamburger', 'cheeseburger', 'burrito', 'french fry', 'chicken nugget', 'chicken wing', 'sandwich', 'ice cream', 'chocolate', 'chip'];
+  const COMMON_T = COMMON.map(p => tokens(p));
+  function isCommon(nameToks) {
+    return COMMON_T.some(p => p.length && nameToks.length <= p.length + 3 && p.every(t => nameToks.includes(t)));
   }
 
   /** how well one query word hits one entry: 0 = miss */
@@ -153,7 +173,10 @@
       const ph = e.brand.size ? bare(e) : phrase;
       if (ph && e.lead.startsWith(ph)) score += 6;
       else if (ph && e.lead.includes(ph)) score += 3;
-      score -= Math.max(0, e.nameToks.length - qt.length) * 0.35; // tighter names first: "Grilled Nuggets" above "Salad w/ Grilled Nuggets"
+      if (brandHit && !ph) score += 6; // just the chain's name ("chipotle"): its menu beats foods that merely say chipotle
+      // tighter names first: "Grilled Nuggets" above "Salad w/ Grilled Nuggets". Not for a chain-name-only
+      // query, where the menu keeps its own most-ordered-first order (the pop boost) instead.
+      if (!(brandHit && !ph)) score -= Math.max(0, e.nameToks.length - qt.length) * 0.35;
       (miss ? loose : strict).push({ f: e.f, score: miss ? score - 12 : score });
     }
     const by = (a, b) => b.score - a.score || String(a.f.name).length - String(b.f.name).length;
@@ -171,7 +194,8 @@
   function chainFoods(chains) {
     const out = [];
     for (const ch of chains || []) {
-      for (const line of ch.items || []) {
+      const n = (ch.items || []).length;
+      for (const [pos, line] of (ch.items || []).entries()) {
         const [item, srvLabel, g, kcal, fat, carb, prot, fiber, na] = line.split('|');
         const grams = +g; if (!(grams > 0)) continue;
         const k = 100 / grams;
@@ -181,6 +205,7 @@
           srvLabel: srvLabel || '1 serving', srvG: grams,
           kcal: r1(+kcal * k), p: r1(+prot * k), c: r1(+carb * k), f: r1(+fat * k), fiber: r1((+fiber || 0) * k), na: r0((+na || 0) * k), k: 0, ca: 0, fe: 0, vitd: 0,
           source: 'Menu', brand: ch.name, item, verified: ch.verified, url: ch.url,
+          rank: n > 1 ? 1 - pos / (n - 1) : 1, // menus are listed most-ordered first: 1 = top of the menu, 0 = last row
         });
       }
     }
@@ -205,13 +230,15 @@
   }
   const openNutritionFoods = bundleFoods;
 
-  /** One index over the bundled catalog. Curated menus first, then OpenNutrition's cleaner names, then USDA. */
+  /** One index over the bundled catalog. Curated menus first, then OpenNutrition's cleaner names, then USDA.
+   *  Popularity: within a chain, entrées outrank sauces (menu order); everyday staples outrank obscure entries. */
   function catalogIndex(...lists) {
     const pri = { Menu: 3, OpenNutrition: 1, USDA: 0.5 };
     const typeBoost = { restaurant: 0.5, everyday: 1, prepared: 0.5, foundation: 0.8, sr: 0.5, survey: 0 };
     return makeIndex([].concat(...lists.map(l => l || [])), {
       text: (f) => f.alt || '', brand: (f) => f.brand || '',
       boost: (f) => (pri[f.source] || 0) + (typeBoost[f.type] || 0),
+      pop: (f, nameToks) => (f.source === 'Menu' ? 2 * (+f.rank || 0) : isCommon(nameToks) ? 2.5 : 0),
     });
   }
 
