@@ -97,3 +97,9 @@ test('everyday staples outrank obscure entries on a generic word', () => {
   ] }));
   assert.equal(FS.search(ix, 'chicken')[0].f.name, 'Chicken Breast');
 });
+
+test('with no chain named, a plain staple beats chain menu items', () => {
+  const top = FS.search(idx, 'chicken', { limit: 3 })[0].f;
+  assert.notEqual(top.source, 'Menu', top.name);
+  assert.equal(names('chicken breast')[0], 'Grilled Chicken Breast');
+});

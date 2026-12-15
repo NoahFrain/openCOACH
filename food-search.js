@@ -114,25 +114,30 @@
       const all = [...new Set(tokens(f.name).concat(extra, brand))];
       // ranking looks at the item itself: no "(Chick-fil-A)", no ", 8 ct", so sizes and brand don't count as clutter
       const nameToks = tokens(f.item || f.name).filter(t => !brand.includes(t));
-      const boost = (o.boost ? (+o.boost(f) || 0) : 0) + (o.pop ? (+o.pop(f, nameToks) || 0) : 0);
-      return { f, toks: all, nameToks, brand: new Set(brand), sq: all.join(''), lead: nameToks.join(' '), boost };
+      const pop = o.pop ? (+o.pop(f, nameToks) || 0) : 0, boost = (o.boost ? (+o.boost(f) || 0) : 0) + pop;
+      return { f, toks: all, nameToks, brand: new Set(brand), sq: all.join(''), lead: nameToks.join(' '), boost, pop };
     });
   }
 
-  /* What people actually log most, so a bare "chicken" or "rice" puts the everyday version first.
-     A catalog food gets the boost when its own name holds every word of one of these and at most 3 more
-     ("Grilled Chicken Breast" yes; "Chicken, broilers or fryers, breast, meat only, cooked, roasted" no). */
-  const COMMON = ['chicken breast', 'chicken thigh', 'ground beef', 'ground turkey', 'steak', 'salmon', 'tuna', 'shrimp', 'tilapia', 'cod',
-    'egg', 'egg white', 'bacon', 'turkey breast', 'ham', 'pork chop', 'pork tenderloin', 'sausage',
-    'white rice', 'brown rice', 'jasmine rice', 'oatmeal', 'oats', 'pasta', 'spaghetti', 'bread', 'whole wheat bread', 'bagel', 'english muffin', 'tortilla', 'potato', 'sweet potato', 'quinoa', 'cereal', 'granola', 'pancake', 'waffle',
-    'banana', 'apple', 'orange', 'strawberry', 'blueberry', 'grape', 'avocado', 'pineapple', 'mango', 'watermelon',
-    'broccoli', 'spinach', 'carrot', 'green bean', 'asparagus', 'salad', 'lettuce', 'tomato', 'onion', 'bell pepper', 'cucumber', 'corn', 'mixed vegetable',
-    'milk', 'whole milk', 'skim milk', 'almond milk', 'greek yogurt', 'yogurt', 'cottage cheese', 'cheddar cheese', 'mozzarella', 'cheese', 'butter', 'cream cheese',
+  /* What people actually log most (roughly most-logged first), so a bare "chicken" or "rice" puts the everyday version first.
+     A catalog food gets the boost when its name is one of these plus only plain descriptors
+     ("Rice, Cooked", "Chicken Breast, Boneless Skinless, Cooked" yes; "Rice Chips", "Egg Salad" no). */
+  const COMMON = ['chicken breast', 'egg', 'rice', 'white rice', 'banana', 'oatmeal', 'ground beef', 'chicken thigh', 'chicken', 'ground turkey', 'steak', 'salmon', 'tuna', 'shrimp', 'tilapia', 'cod',
+    'egg white', 'bacon', 'turkey breast', 'ham', 'pork chop', 'pork tenderloin', 'sausage',
+    'brown rice', 'jasmine rice', 'oats', 'pasta', 'spaghetti', 'bread', 'white bread', 'whole wheat bread', 'bagel', 'english muffin', 'tortilla', 'potato', 'sweet potato', 'quinoa', 'granola', 'pancake', 'waffle',
+    'apple', 'orange', 'strawberry', 'blueberry', 'grape', 'avocado', 'pineapple', 'mango', 'watermelon',
+    'broccoli', 'spinach', 'carrot', 'green bean', 'asparagus', 'lettuce', 'tomato', 'onion', 'bell pepper', 'cucumber', 'corn', 'mixed vegetable',
+    'milk', 'skim milk', 'almond milk', 'greek yogurt', 'yogurt', 'cottage cheese', 'cheddar cheese', 'mozzarella cheese', 'butter', 'cream cheese',
     'peanut butter', 'almond', 'walnut', 'cashew', 'olive oil', 'black bean', 'pinto bean', 'chickpea', 'lentil', 'hummus', 'tofu',
-    'protein shake', 'whey protein', 'protein bar', 'coffee', 'orange juice', 'honey', 'pizza', 'hamburger', 'cheeseburger', 'burrito', 'french fry', 'chicken nugget', 'chicken wing', 'sandwich', 'ice cream', 'chocolate', 'chip'];
+    'whey protein', 'protein bar', 'coffee', 'orange juice', 'honey', 'pizza', 'hamburger', 'cheeseburger', 'french fry', 'chicken nugget', 'chicken wing'];
+  const PLAIN = new Set(tokens('cooked raw boiled hard soft poached scrambled grilled baked roasted steamed broiled sauteed mashed ' +
+    'plain fresh frozen canned whole large medium small regular boneless skinless lean extra 1 2 4 80 85 90 93 20 percent fat sirloin ribeye strip flank russet atlantic ' +
+    'nonfat lowfat low free reduced long short grain enriched white yellow red green ripe unsweetened sweetened salted unsalted drained water oil'));
   const COMMON_T = COMMON.map(p => tokens(p));
-  function isCommon(nameToks) {
-    return COMMON_T.some(p => p.length && nameToks.length <= p.length + 3 && p.every(t => nameToks.includes(t)));
+  /** 0 = not a staple; else 3.5 (bottom of the list) … 6.5 (top) */
+  function commonness(nameToks) {
+    const i = COMMON_T.findIndex(p => p.length && p.every(t => nameToks.includes(t)) && nameToks.every(t => p.includes(t) || PLAIN.has(t)));
+    return i < 0 ? 0 : 3.5 + 3 * (1 - i / (COMMON_T.length - 1));
   }
 
   /** how well one query word hits one entry: 0 = miss */
@@ -172,8 +177,9 @@
       if (brandHit) score += 3;
       const ph = e.brand.size ? bare(e) : phrase;
       if (ph && e.lead.startsWith(ph)) score += 6;
-      else if (ph && e.lead.includes(ph)) score += 3;
-      if (brandHit && !ph) score += 6; // just the chain's name ("chipotle"): its menu beats foods that merely say chipotle
+      else if (ph && e.lead.includes(ph)) score += e.pop >= 3 ? 6 : 3; // a staple counts as a full name match: "Large Eggs" for "egg"
+      if (brandHit && !ph) score += 6;
+      else if (e.brand.size && !brandHit) score -= 4; // no chain named: a menu item shouldn't bury the plain food ("chicken") // just the chain's name ("chipotle"): its menu beats foods that merely say chipotle
       // tighter names first: "Grilled Nuggets" above "Salad w/ Grilled Nuggets". Not for a chain-name-only
       // query, where the menu keeps its own most-ordered-first order (the pop boost) instead.
       if (!(brandHit && !ph)) score -= Math.max(0, e.nameToks.length - qt.length) * 0.35;
@@ -238,7 +244,7 @@
     return makeIndex([].concat(...lists.map(l => l || [])), {
       text: (f) => f.alt || '', brand: (f) => f.brand || '',
       boost: (f) => (pri[f.source] || 0) + (typeBoost[f.type] || 0),
-      pop: (f, nameToks) => (f.source === 'Menu' ? 2 * (+f.rank || 0) : isCommon(nameToks) ? 2.5 : 0),
+      pop: (f, nameToks) => (f.source === 'Menu' ? 2 * (+f.rank || 0) : commonness(nameToks)),
     });
   }
 
