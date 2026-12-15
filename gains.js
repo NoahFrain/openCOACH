@@ -445,60 +445,90 @@
     return { delta, weekly, changes: ch.map(c => ({ name: EX[items[c.i].exId].name, from: c.from, to: c.to })), capped: delta > 0 && !ch.length };
   }
   const fbQ = (k, val, act) => `<div class="fb-q"><div class="xs mut">${C.FB_Q[k].label}</div><div class="fb-opts">${C.FB_Q[k].opts.map(([v, l]) => `<button class="chip ${val === v ? 'sel' : ''}" onclick="${act(v)}">${l}</button>`).join('')}</div></div>`;
-  /** Pump + joint pain for one movement, shown under it once its last set is checked off (they also feed
-   * that movement's personal rating). Collapses to one line once answered; tap to change. Same rules as
-   * the muscle questions: mesocycle workouts outside deload, muscles in today's plan, not skipped. */
+  /** Feedback runs for this muscle in the open workout: a mesocycle workout outside deload, muscle in today's plan. */
+  function fbOn(mu) {
+    const a = S.active, m = a && S.mesos.find(x => x.id === a.mesoId);
+    return !!(m && !C.isDeload(m, a.week) && fbTargets(mu).items.length);
+  }
+  const fbOf = (mu) => (S.active.fb || {})[mu];
+  const mvRated = (mu, exId) => { const f = fbOf(mu), mv = f && f.mv && f.mv[exId]; return !!(mv && mv.pump && mv.joint); };
+  /** every set but warm-ups checked: for one movement (all its cards), or a whole muscle */
+  const allDone = (sets) => sets.length > 0 && sets.every(st => st.done);
+  const mvSetsDone = (exId) => allDone(S.active.items.filter(x => x.exId === exId).flatMap(x => x.sets.filter(st => st.t !== 'W')));
+  const muSetsDone = (mu) => allDone(S.active.items.filter(x => EX[x.exId] && EX[x.exId].muscle === mu).flatMap(x => x.sets.filter(st => st.t !== 'W')));
+  const muClosed = (mu) => { const f = fbOf(mu); return !!(f && f.closed && C.fbComplete(f, fbExIds(mu))); };
+  /** The feedback pop-up to open for a muscle, or null. exId: the movement just finished (or tapped).
+   * mode 'mv' = only that movement (editing it); 'mu' = the muscle questions (+ any movement still unrated).
+   * Finishing a muscle's last movement asks that movement and the muscle in one sheet. */
+  function fbPopFor(mu, exId, mode) {
+    if (!S.active || !fbOn(mu)) return null;
+    const f = fbOf(mu); if (f && f.skip) return null;
+    const withMu = mode === 'mu' || (mode !== 'mv' && muSetsDone(mu) && !muClosed(mu));
+    const ids = exId ? [exId] : [];
+    if (withMu) fbExIds(mu).forEach(id => { if (!ids.includes(id) && !mvRated(mu, id) && mvSetsDone(id)) ids.push(id); });
+    return ids.length || withMu ? { type: 'fbpop', mu, ids, withMu } : null;
+  }
+  /** One line under a movement once its last set is checked: rated (tap Edit) or a Rate button.
+   * A movement listed twice is asked about once, under its last card. */
   function mvFeedbackHTML(i) {
-    const a = S.active, it = a.items[i], ex = it && EX[it.exId], m = S.mesos.find(x => x.id === a.mesoId);
-    if (!ex || !m || C.isDeload(m, a.week)) return '';
-    const mu = ex.muscle, f = (a.fb || {})[mu];
-    if ((f && f.skip) || !fbTargets(mu).items.length) return '';
-    // a movement listed twice is asked about once, under its last card
+    const a = S.active, it = a.items[i], ex = it && EX[it.exId];
+    if (!ex || !fbOn(ex.muscle)) return '';
+    const mu = ex.muscle, f = fbOf(mu);
+    if (f && f.skip) return '';
     const same = a.items.map((x, k) => x.exId === it.exId ? k : -1).filter(k => k >= 0);
     if (same[same.length - 1] !== i) return '';
-    const mv = (f && f.mv && f.mv[it.exId]) || {}, answered = !!(mv.pump && mv.joint);
-    const sets = same.flatMap(k => a.items[k].sets.filter(st => st.t !== 'W'));
-    if (!answered && !mv.pump && !mv.joint && !(sets.length && sets.every(st => st.done))) return '';
-    const key = mu + '|' + it.exId;
-    if (answered && ui.mvOpen !== key) {
+    const mv = (f && f.mv && f.mv[it.exId]) || {}, open = `G.fbPop('${esc(mu)}','${esc(it.exId)}'`;
+    if (mv.pump && mv.joint) {
       const lbl = (k) => (C.FB_Q[k].opts.find(o => o[0] === mv[k]) || [])[1] || '';
-      return `<div class="mvfb mvfb-min"><span class="xs mut sp">✓ Pump <b style="color:var(--tx2)">${esc(lbl('pump'))}</b> · Joint pain <b style="color:var(--tx2)">${esc(lbl('joint'))}</b></span><button class="sm ghost" onclick="G.mvOpen('${esc(key)}')">Edit</button></div>`;
+      return `<div class="mvfb mvfb-min"><span class="xs mut sp">✓ Pump <b style="color:var(--tx2)">${esc(lbl('pump'))}</b> · Joint pain <b style="color:var(--tx2)">${esc(lbl('joint'))}</b></span><button class="sm ghost" onclick="${open},'mv')">Edit</button></div>`;
     }
-    return `<div class="mvfb"><div class="row"><b class="sm sp">How did ${esc(ex.name)} feel?</b><button class="sm ghost" onclick="G.fbSkip('${esc(mu)}',true)">Skip ${esc(mu)}</button></div>`
-      + C.FB_MV.map(k => fbQ(k, mv[k], v => `G.fbm('${esc(mu)}','${esc(it.exId)}','${k}','${v}')`)).join('') + '</div>';
+    if (!mv.pump && !mv.joint && !mvSetsDone(it.exId)) return '';
+    return `<div class="mvfb mvfb-min"><span class="xs mut sp">How did ${esc(ex.name)} feel?</span><button class="sm" onclick="${open})">Rate</button></div>`;
   }
+  /** One line at the bottom of a muscle's card: rated (+ what it does next week), skipped, or a Rate button. */
   function feedbackHTML(mu) {
-    const a = S.active, m = S.mesos.find(x => x.id === a.mesoId);
-    if (!m || C.isDeload(m, a.week) || !fbTargets(mu).items.length) return '';
-    const f = (a.fb || {})[mu];
+    if (!fbOn(mu)) return '';
+    const f = fbOf(mu), open = `G.fbPop('${esc(mu)}','','mu')`;
     if (f && f.skip) return `<div class="fb fb-min"><span class="xs dim sp">Feedback skipped</span><button class="sm ghost" onclick="G.fbSkip('${esc(mu)}',false)">Rate ${esc(mu)}</button></div>`;
-    // appears once every working set for this muscle is checked off
-    const sets = a.items.filter(it => EX[it.exId] && EX[it.exId].muscle === mu).flatMap(it => it.sets.filter(st => st.t !== 'W'));
-    if (!f && !(sets.length && sets.every(st => st.done))) return '';
-    const cur = f || {};
-    const ids = fbExIds(mu), done = C.fbComplete(f, ids);
-    if (f && f.closed && done) {
+    if (muClosed(mu)) {
       const pv = fbPreview(mu), net = pv ? pv.changes.reduce((x, c) => x + c.to - c.from, 0) : 0;
-      return `<div class="fb fb-min"><span class="xs mut sp">✓ ${esc(mu)} rated${pv ? ` · <b class="num" style="color:var(--tx2)">${net > 0 ? '+' + net : net < 0 ? net : '±0'} set${Math.abs(net) === 1 ? '' : 's'}</b> next week` : ''}</span><button class="sm ghost" onclick="G.fbOpen('${esc(mu)}')">Edit</button></div>`;
+      return `<div class="fb fb-min"><span class="xs mut sp">✓ ${esc(mu)} rated${pv ? ` · <b class="num" style="color:var(--tx2)">${net > 0 ? '+' + net : net < 0 ? net : '±0'} set${Math.abs(net) === 1 ? '' : 's'}</b> next week` : ''}</span><button class="sm ghost" onclick="${open}">Edit</button></div>`;
     }
-    let h = `<div class="fb"><div class="row" style="margin-bottom:4px"><b class="sm sp">How did ${esc(mu)} feel overall?</b><button class="sm ghost" onclick="G.fbSkip('${esc(mu)}',true)">Skip</button></div>`;
-    // pump + joint pain are asked on each movement as soon as its last set is checked (mvFeedbackHTML)
-    const miss = ids.filter(id => !(cur.mv && cur.mv[id] && cur.mv[id].pump && cur.mv[id].joint));
-    if (miss.length) h += `<div class="xs" style="color:var(--warn);margin-top:2px">Rate pump and joint pain on ${esc(miss.map(id => EX[id] ? EX[id].name : 'each movement').join(', '))} above.</div>`;
-    // soreness + workload for the muscle as a whole
-    h += C.FB_MU.map(k => fbQ(k, cur[k], v => `G.fb('${esc(mu)}','${k}','${v}')`)).join('');
-    const pv = fbPreview(mu);
-    if (pv) {
-      const txt = pv.weekly ? `${esc(mu)} already gained a set this week — holding.` : pv.capped ? `${esc(mu)} is at its session, weekly or workout-size limit — holding sets.`
-        : pv.delta === 0 || !pv.changes.length ? (pv.delta < 0 ? 'Every movement is already at 1 set — holding.' : `Holding ${esc(mu)} sets next week.`)
-        : pv.changes.map(c => `${esc(c.name)} ${c.from} → ${c.to}`).join(' · ');
-      const cls = pv.delta > 0 && pv.changes.length ? 'up' : pv.delta < 0 && pv.changes.length ? 'dn' : 'hd';
-      const net = pv.changes.reduce((x, c) => x + c.to - c.from, 0);
-      h += `<div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap"><span class="badge ${cls} num">${net > 0 ? '+' + net : net < 0 ? net : '±0'} set${Math.abs(net) === 1 ? '' : 's'} next week</span><span class="xs mut num">${txt}</span></div>`
-        + `<div class="xs dim" style="margin-top:4px">Applies to this workout's plan when you finish.</div>`;
+    if (!muSetsDone(mu) && !(f && (f.sore || f.work))) return '';
+    return `<div class="fb fb-min"><span class="xs mut sp">How did ${esc(mu)} feel overall?</span><button class="sm" onclick="${open}">Rate</button></div>`;
+  }
+  /** The feedback sheet: pump + joint pain for the movement(s), and soreness + workload for the muscle
+   * when it was the muscle's last movement. Movement-only sheets close themselves once answered. */
+  function fbPopHTML(q) {
+    if (!S.active || !fbOn(q.mu)) return '';
+    const mu = q.mu, f = fbOf(mu) || {}, ids = q.ids.filter(id => EX[id]);
+    const one = ids.length === 1 && !q.withMu;
+    const title = one ? `How did ${esc(EX[ids[0]].name)} feel?` : q.withMu && !ids.length ? `How did ${esc(mu)} feel overall?` : `${esc(mu)} feedback`;
+    let b = `<div class="row" style="align-items:flex-start;margin-bottom:2px"><h1 class="sp" style="font-size:20px;margin-bottom:0">${title}</h1><button class="sm ghost" onclick="G.fbSkip('${esc(mu)}',true)">Skip ${esc(mu)}</button></div>`;
+    ids.forEach(id => {
+      const mv = (f.mv && f.mv[id]) || {};
+      b += `<div class="mvfb" style="margin-top:12px">${one ? '' : `<b class="sm">${esc(EX[id].name)}</b>`}`
+        + C.FB_MV.map(k => fbQ(k, mv[k], v => `G.fbm('${esc(mu)}','${esc(id)}','${k}','${v}')`)).join('') + '</div>';
+    });
+    if (q.withMu) {
+      b += `<div class="mvfb" style="margin-top:12px">${ids.length ? `<b class="sm">${esc(mu)} overall</b>` : ''}` + C.FB_MU.map(k => fbQ(k, f[k], v => `G.fb('${esc(mu)}','${k}','${v}')`)).join('');
+      const miss = fbExIds(mu).filter(id => !ids.includes(id) && !mvRated(mu, id));
+      if (miss.length) b += `<div class="xs" style="color:var(--warn);margin-top:8px">Rate pump and joint pain on ${esc(miss.map(id => EX[id] ? EX[id].name : 'each movement').join(', '))} too (tap Rate under it).</div>`;
+      const pv = fbPreview(mu);
+      if (pv) {
+        const txt = pv.weekly ? `${esc(mu)} already gained a set this week — holding.` : pv.capped ? `${esc(mu)} is at its session, weekly or workout-size limit — holding sets.`
+          : pv.delta === 0 || !pv.changes.length ? (pv.delta < 0 ? 'Every movement is already at 1 set — holding.' : `Holding ${esc(mu)} sets next week.`)
+          : pv.changes.map(c => `${esc(c.name)} ${c.from} → ${c.to}`).join(' · ');
+        const cls = pv.delta > 0 && pv.changes.length ? 'up' : pv.delta < 0 && pv.changes.length ? 'dn' : 'hd';
+        const net = pv.changes.reduce((x, c) => x + c.to - c.from, 0);
+        b += `<div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap"><span class="badge ${cls} num">${net > 0 ? '+' + net : net < 0 ? net : '±0'} set${Math.abs(net) === 1 ? '' : 's'} next week</span><span class="xs mut num">${txt}</span></div>`
+          + `<div class="xs dim" style="margin-top:4px">Applies to this workout's plan when you finish.</div>`;
+      }
+      b += '</div>';
     }
-    if (done) h += `<button class="ok" style="width:100%;margin-top:12px" onclick="G.fbDone('${esc(mu)}')">Done</button>`;
-    return h + '</div>';
+    const done = q.withMu ? C.fbComplete(fbOf(mu), fbExIds(mu)) : ids.every(id => mvRated(mu, id));
+    b += `<div class="g2" style="margin-top:14px"><button class="ghost" onclick="G.closeModal()">Later</button><button class="ok" ${done ? '' : 'disabled'} onclick="G.fbPopDone()">Done</button></div>`;
+    return `<div class="modal" onclick="if(event.target===this)G.closeModal()"><div class="sheet">${b}</div></div>`;
   }
 
   // --- mesocycle tab
@@ -906,6 +936,7 @@
         <div class="menu">${Object.entries(C.SET_TYPES).map(([k, l]) => `<button class="mi ${(st.t || '') === k ? 'on' : ''}" onclick="G.stSet(${q.i},${q.j},'${k}')"><span class="mi-ic st-ic t-${k || 'N'}">${k || '#'}</span><span class="sp" style="text-align:left">${l}<span class="xs mut" style="display:block;font-weight:400;margin-top:1px">${sub[k]}</span></span></button>`).join('')}</div>
         <button class="ghost" style="width:100%;margin-top:8px" onclick="G.closeModal()">Cancel</button></div></div>`;
     }
+    if (q.type === 'fbpop') return fbPopHTML(q);
     if (q.type === 'exinfo') return exInfoHTML(q.i);
     if (q.type === 'rest') {
       const it = S.active && S.active.items[q.i], ex = it && EX[it.exId]; if (!ex) return '';
@@ -1136,7 +1167,7 @@
   }
   function pickList() {
     const q = ui.modal, s = (q.q || '').toLowerCase();
-    return S.exercises.filter(e => (!q.muscle || e.muscle === q.muscle) && (!q.tf || (e.type || 'Other') === q.tf) && e.name.toLowerCase().includes(s)).map(e => `<div class="li" onclick="G.pick('${e.id}')"><span class="sp sm">${esc(e.name)} ${rateTag(e.id)}</span><span class="chip">${esc(e.type || 'Other')}</span><span class="chip">${esc(e.muscle)}</span></div>`).join('') || '<div class="mut sm" style="padding:14px 2px">No match — tap ＋ to create it.</div>';
+    return S.exercises.filter(e => (!q.muscle || e.muscle === q.muscle) && (!q.tf || (e.type || 'Other') === q.tf) && e.name.toLowerCase().includes(s)).map(e => `<div class="li" onclick="G.pick('${e.id}')"><span class="sp sm">${esc(e.name)} ${rateTag(e.id)}</span><span class="chip">${esc(e.type || 'Other')}</span><span class="chip">${esc(e.muscle)}</span></div>`).join('') || (s.trim() ? `<div class="li" onclick="G.exEdit(null,true)"><span class="sp sm">Create “${esc(q.q.trim())}”</span><span class="chev">›</span></div>` : '<div class="mut sm" style="padding:14px 2px">No match — tap ＋ to create it.</div>');
   }
 
   // ---------- AI coach summary (More → AI coach) ----------
@@ -1393,6 +1424,11 @@
         // first time this movement pulls ahead of last time today: say so (once)
         const w = !said && !it.wowHit && C.isWork(s) ? wowOf(it) : null;
         if (w && w.cmp && w.cmp.dir === 'up') { it.wowHit = true; toast(WOW_LINES[Math.floor(Math.random() * WOW_LINES.length)] + ' · ' + cmpTxt(w.cmp)); }
+        // that was the movement's last set: pop up its feedback (with the muscle's, if it was the muscle's last movement)
+        const ex = EX[it.exId];
+        if (s.t !== 'W' && ex && !ui.modal && mvSetsDone(it.exId) && (!mvRated(ex.muscle, it.exId) || (muSetsDone(ex.muscle) && !muClosed(ex.muscle)))) {
+          const q = fbPopFor(ex.muscle, it.exId); if (q) ui.modal = q;
+        }
       }
       save(); render();
     },
@@ -1439,14 +1475,19 @@
       const a = S.active; a.fb = a.fb || {};
       const f = a.fb[mu] = Object.assign({}, a.fb[mu]); delete f.skip;
       f.mv = Object.assign({}, f.mv); f.mv[exId] = Object.assign({}, f.mv[exId], { [k]: v });
-      if (f.mv[exId].pump && f.mv[exId].joint && ui.mvOpen === mu + '|' + exId) ui.mvOpen = null;  // both in: fold it away
+      // a movement-only sheet closes itself once both answers are in
+      const q = ui.modal; if (q && q.type === 'fbpop' && !q.withMu && q.ids.every(id => mvRated(mu, id))) ui.modal = null;
       save(); render();
     },
-    mvOpen(key) { ui.mvOpen = key; render(); },
-    fb(mu, k, v) { const a = S.active; a.fb = a.fb || {}; const f = a.fb[mu] = Object.assign({}, a.fb[mu], { [k]: v }); delete f.skip; save(); render(); },
-    fbDone(mu) { const f = S.active && (S.active.fb || {})[mu]; if (f) { f.closed = true; save(); render(); } },
-    fbOpen(mu) { const f = S.active && (S.active.fb || {})[mu]; if (f) { delete f.closed; save(); render(); } },
-    fbSkip(mu, on) { const a = S.active; a.fb = a.fb || {}; if (on) a.fb[mu] = { skip: true }; else delete a.fb[mu]; save(); render(); },
+    /** open the feedback sheet: from a Rate / Edit button, or right after a movement's last set */
+    fbPop(mu, exId, mode) { const q = fbPopFor(mu, exId || '', mode); if (q) { ui.modal = q; render(); } },
+    fb(mu, k, v) { const a = S.active; a.fb = a.fb || {}; const f = a.fb[mu] = Object.assign({}, a.fb[mu], { [k]: v }); delete f.skip; delete f.closed; save(); render(); },
+    fbPopDone() {
+      const q = ui.modal; ui.modal = null;
+      if (q && q.type === 'fbpop' && q.withMu) { const f = fbOf(q.mu); if (f && C.fbComplete(f, fbExIds(q.mu))) f.closed = true; }
+      save(); render();
+    },
+    fbSkip(mu, on) { const a = S.active; a.fb = a.fb || {}; if (on) a.fb[mu] = { skip: true }; else delete a.fb[mu]; if (ui.modal && ui.modal.type === 'fbpop') ui.modal = null; save(); render(); },
     // --- bodyweight (one entry per day; re-logging the same day replaces it)
     logBW(id) {
       const el = document.getElementById(id), w = fromDisp(el && el.value);
@@ -1671,7 +1712,10 @@
     },
     closeModal() { ui.modal = ui.modal && ui.modal.mode === 'aimatch' && ui.aiimp ? { type: 'aiimp' } : null; render(); },
     exEdit(id, fromPick) {
-      const ex = id ? clone(EX[id]) : { name: '', muscle: (ui.modal && ui.modal.muscle) || 'Chest', type: (ui.modal && ui.modal.tf) || 'Other', min: 8, max: 12, inc: 5 };
+      // creating from the picker: whatever was typed in the search becomes the name ("cable fly" → "Cable Fly")
+      const typed = fromPick && ui.modal ? String(ui.modal.q || '').trim().replace(/\s+/g, ' ') : '';
+      const name = typed && typed === typed.toLowerCase() ? typed.replace(/(^|[\s(/-])([a-z])/g, (_, p, c) => p + c.toUpperCase()) : typed;
+      const ex = id ? clone(EX[id]) : { name, muscle: (ui.modal && ui.modal.muscle) || 'Chest', type: (ui.modal && ui.modal.tf) || (name ? C.inferType(name) : 'Other'), min: 8, max: 12, inc: 5 };
       ui.modal = { type: 'ex', id, ex, fromPick: !!fromPick, back: fromPick ? ui.modal : null }; render();
     },
     exSave() {

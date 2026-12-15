@@ -173,8 +173,8 @@ Set counts start flat and change only through feedback (below). The deload week 
 
 ### Volume feedback (per workout)
 
-- **Per movement**, right under it as soon as its last set is checked off: **Pump** (low / moderate / great) and **Joint pain** (none / some / a lot). Folds to one line once answered (*Edit* reopens it). Stored in `fb[muscle].mv[exId]`; they also feed that movement's personal rating.
-- **Per muscle**, on its last card once every working set for the muscle is checked off: **Soreness since last time** (never sore / healed early / healed on time / still sore) and **Workload** (easy / good / pushed limits / too much). It names any movement still missing its pump / joint answers.
+- **Per movement**, in a pop-up the moment its last set is checked off: **Pump** (low / moderate / great) and **Joint pain** (none / some / a lot). The sheet closes itself once both are in; *Later* dismisses it and leaves a *Rate* button under the movement, and an answered movement shows one line (*Edit* reopens the sheet). Stored in `fb[muscle].mv[exId]`; they also feed that movement's personal rating.
+- **Per muscle**, in the same pop-up as the muscle's last movement (whichever finishes the muscle's working sets): **Soreness since last time** (never sore / healed early / healed on time / still sore) and **Workload** (easy / good / pushed limits / too much), with any other movement still missing its pump / joint answers and the next-week set preview. *Done* closes it; the muscle's card then shows one line (*Edit* reopens).
 
 For the set change, movement answers roll up (`fbFlat`): pump is the mean across movements, joint pain the worst. Cuts come off the movement that hurts first; adds go to the fewest-sets movement, ties to the better pump (`fbPrefs`). Older sessions with flat muscle-level answers read the same.
 
@@ -321,7 +321,7 @@ Filterable by priority tier (Priority → Normal → Maintain → All; opens on 
   - Meals per day (1–8) and their names are set in More → Nutrition → Meals.
   - Water tracking; fiber, sodium, potassium, calcium, iron and vitamin D bars.
 - **Food search (no key, works offline):** one search box over your library and a bundled catalog, ranked together.
-  - **Chain menus** (`data/chains.js`): per-serving facts copied from each chain's nutrition page, with sizes (8 ct / 12 ct, small / large). Chick-fil-A so far; add a chain by copying its block.
+  - **Chain menus** (`data/chains.js`): per-serving facts copied from each chain's nutrition page, with sizes (8 ct / 12 ct, small / large). Chick-fil-A and Chipotle so far (Chipotle per ingredient, plus typical bowls / burritos); add a chain by copying its block. Rows are listed most-ordered first, and that order ranks them.
   - **OpenNutrition** (`data/opennutrition.json`, ODbL): everyday, prepared and ~50 chains' restaurant foods. Credited in the search results and the More footer, as the license requires.
   - **USDA basics** (`data/usda.json`, public domain): Foundation Foods, SR Legacy and FNDDS survey foods. Ids match the old live USDA search, so earlier logs still line up.
   - Build both JSON files with Actions → **Food data** → Run workflow (it downloads the sources and commits the result). Without them, search still covers chain menus and your foods.
@@ -394,6 +394,11 @@ node --test macros-core.test.js
 Static files: upload the folder to any HTTPS host (e.g. GitHub Pages), open it in Safari or Chrome, and add it to the home screen. Bump `V` in `sw.js` and `BUILD` in `app.js` on each release.
 
 ## Changelog
+
+### v1.20 — 2026-12-14
+- **Feedback pop-up:** a movement's pump / joint pain now pops up as soon as its last set is checked. The muscle's last movement pops up with the muscle's soreness / workload in the same sheet.
+- **New exercise from search:** whatever you typed in the exercise search pre-fills the new movement's name (and equipment); a "Create “…”" row appears when nothing matches.
+- **Food search:** Chipotle menu added. Typing just a chain's name lists its menu first, entrées before sauces. Everyday staples (chicken breast, white rice, eggs…) outrank obscure matches on a generic word.
 
 ### v1.19 — 2026-12-09
 - **Feedback per movement:** pump and joint pain pop up under each movement as soon as its last set is checked; soreness and workload stay on the muscle's last card.

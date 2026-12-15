@@ -47,6 +47,8 @@
     [/\bbojangle ?s?\b/g, 'bojangles'],
     [/\bchurch ?s chicken\b/g, 'churchs'],
     [/\bpublix( deli)?\b/g, 'publix'],
+    [/\bchipotle mexican grill\b/g, 'chipotle'],
+    [/\bqdoba( mexican eats)?\b/g, 'qdoba'],
   ];
   // Words that carry no meaning in a food search. ("a" goes only after aliases, so "chick fil a" survives.)
   const STOP = new Set(['and', 'with', 'w', 'the', 'of', 'a', 'an', 'in', 'on', 'for', 'or', 'from', 'style']);
@@ -102,6 +104,7 @@
    * opts.text(f)   extra text to match (alternate names, brand) — not shown
    * opts.brand(f)  brand/chain name; a query word that hits it ranks higher
    * opts.boost(f)  number added to every hit's score (favorites, history, source priority)
+   * opts.pop(f, nameToks)  popularity: how commonly the food is eaten, also added to the score
    */
   function makeIndex(foods, opts) {
     const o = opts || {};
@@ -111,8 +114,30 @@
       const all = [...new Set(tokens(f.name).concat(extra, brand))];
       // ranking looks at the item itself: no "(Chick-fil-A)", no ", 8 ct", so sizes and brand don't count as clutter
       const nameToks = tokens(f.item || f.name).filter(t => !brand.includes(t));
-      return { f, toks: all, nameToks, brand: new Set(brand), sq: all.join(''), lead: nameToks.join(' '), boost: o.boost ? (+o.boost(f) || 0) : 0 };
+      const pop = o.pop ? (+o.pop(f, nameToks) || 0) : 0, boost = (o.boost ? (+o.boost(f) || 0) : 0) + pop;
+      return { f, toks: all, nameToks, brand: new Set(brand), sq: all.join(''), lead: nameToks.join(' '), boost, pop };
     });
+  }
+
+  /* What people actually log most (roughly most-logged first), so a bare "chicken" or "rice" puts the everyday version first.
+     A catalog food gets the boost when its name is one of these plus only plain descriptors
+     ("Rice, Cooked", "Chicken Breast, Boneless Skinless, Cooked" yes; "Rice Chips", "Egg Salad" no). */
+  const COMMON = ['chicken breast', 'egg', 'rice', 'white rice', 'banana', 'oatmeal', 'ground beef', 'chicken thigh', 'chicken', 'ground turkey', 'steak', 'salmon', 'tuna', 'shrimp', 'tilapia', 'cod',
+    'egg white', 'bacon', 'turkey breast', 'ham', 'pork chop', 'pork tenderloin', 'sausage',
+    'brown rice', 'jasmine rice', 'oats', 'pasta', 'spaghetti', 'bread', 'white bread', 'whole wheat bread', 'bagel', 'english muffin', 'tortilla', 'potato', 'sweet potato', 'quinoa', 'granola', 'pancake', 'waffle',
+    'apple', 'orange', 'strawberry', 'blueberry', 'grape', 'avocado', 'pineapple', 'mango', 'watermelon',
+    'broccoli', 'spinach', 'carrot', 'green bean', 'asparagus', 'lettuce', 'tomato', 'onion', 'bell pepper', 'cucumber', 'corn', 'mixed vegetable',
+    'milk', 'skim milk', 'almond milk', 'greek yogurt', 'yogurt', 'cottage cheese', 'cheddar cheese', 'mozzarella cheese', 'butter', 'cream cheese',
+    'peanut butter', 'almond', 'walnut', 'cashew', 'olive oil', 'black bean', 'pinto bean', 'chickpea', 'lentil', 'hummus', 'tofu',
+    'whey protein', 'protein bar', 'coffee', 'orange juice', 'honey', 'pizza', 'hamburger', 'cheeseburger', 'french fry', 'chicken nugget', 'chicken wing'];
+  const PLAIN = new Set(tokens('cooked raw boiled hard soft poached scrambled grilled baked roasted steamed broiled sauteed mashed ' +
+    'plain fresh frozen canned whole large medium small regular boneless skinless lean extra 1 2 4 80 85 90 93 20 percent fat sirloin ribeye strip flank russet atlantic ' +
+    'nonfat lowfat low free reduced long short grain enriched white yellow red green ripe unsweetened sweetened salted unsalted drained water oil'));
+  const COMMON_T = COMMON.map(p => tokens(p));
+  /** 0 = not a staple; else 3.5 (bottom of the list) … 6.5 (top) */
+  function commonness(nameToks) {
+    const i = COMMON_T.findIndex(p => p.length && p.every(t => nameToks.includes(t)) && nameToks.every(t => p.includes(t) || PLAIN.has(t)));
+    return i < 0 ? 0 : 3.5 + 3 * (1 - i / (COMMON_T.length - 1));
   }
 
   /** how well one query word hits one entry: 0 = miss */
@@ -152,8 +177,12 @@
       if (brandHit) score += 3;
       const ph = e.brand.size ? bare(e) : phrase;
       if (ph && e.lead.startsWith(ph)) score += 6;
-      else if (ph && e.lead.includes(ph)) score += 3;
-      score -= Math.max(0, e.nameToks.length - qt.length) * 0.35; // tighter names first: "Grilled Nuggets" above "Salad w/ Grilled Nuggets"
+      else if (ph && e.lead.includes(ph)) score += e.pop >= 3 ? 6 : 3; // a staple counts as a full name match: "Large Eggs" for "egg"
+      if (brandHit && !ph) score += 6;
+      else if (e.brand.size && !brandHit) score -= 4; // no chain named: a menu item shouldn't bury the plain food ("chicken") // just the chain's name ("chipotle"): its menu beats foods that merely say chipotle
+      // tighter names first: "Grilled Nuggets" above "Salad w/ Grilled Nuggets". Not for a chain-name-only
+      // query, where the menu keeps its own most-ordered-first order (the pop boost) instead.
+      if (!(brandHit && !ph)) score -= Math.max(0, e.nameToks.length - qt.length) * 0.35;
       (miss ? loose : strict).push({ f: e.f, score: miss ? score - 12 : score });
     }
     const by = (a, b) => b.score - a.score || String(a.f.name).length - String(b.f.name).length;
@@ -171,7 +200,8 @@
   function chainFoods(chains) {
     const out = [];
     for (const ch of chains || []) {
-      for (const line of ch.items || []) {
+      const n = (ch.items || []).length;
+      for (const [pos, line] of (ch.items || []).entries()) {
         const [item, srvLabel, g, kcal, fat, carb, prot, fiber, na] = line.split('|');
         const grams = +g; if (!(grams > 0)) continue;
         const k = 100 / grams;
@@ -181,6 +211,7 @@
           srvLabel: srvLabel || '1 serving', srvG: grams,
           kcal: r1(+kcal * k), p: r1(+prot * k), c: r1(+carb * k), f: r1(+fat * k), fiber: r1((+fiber || 0) * k), na: r0((+na || 0) * k), k: 0, ca: 0, fe: 0, vitd: 0,
           source: 'Menu', brand: ch.name, item, verified: ch.verified, url: ch.url,
+          rank: n > 1 ? 1 - pos / (n - 1) : 1, // menus are listed most-ordered first: 1 = top of the menu, 0 = last row
         });
       }
     }
@@ -205,13 +236,15 @@
   }
   const openNutritionFoods = bundleFoods;
 
-  /** One index over the bundled catalog. Curated menus first, then OpenNutrition's cleaner names, then USDA. */
+  /** One index over the bundled catalog. Curated menus first, then OpenNutrition's cleaner names, then USDA.
+   *  Popularity: within a chain, entrées outrank sauces (menu order); everyday staples outrank obscure entries. */
   function catalogIndex(...lists) {
     const pri = { Menu: 3, OpenNutrition: 1, USDA: 0.5 };
     const typeBoost = { restaurant: 0.5, everyday: 1, prepared: 0.5, foundation: 0.8, sr: 0.5, survey: 0 };
     return makeIndex([].concat(...lists.map(l => l || [])), {
       text: (f) => f.alt || '', brand: (f) => f.brand || '',
       boost: (f) => (pri[f.source] || 0) + (typeBoost[f.type] || 0),
+      pop: (f, nameToks) => (f.source === 'Menu' ? 2 * (+f.rank || 0) : commonness(nameToks)),
     });
   }
 
